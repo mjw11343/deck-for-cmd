@@ -1,0 +1,4 @@
+#!/bin/sh
+# Used by the desktop entry. App search also matches the program's file name,
+# so this name must not contain "cmd" (see deck-for-cmd.desktop).
+exec /usr/bin/deck-for-cmd "$@"

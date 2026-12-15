@@ -1,14 +1,16 @@
-Package: cmddeck
-Version: 0.1.0
+Package: deck-for-cmd
+Version: 0.2.0
 Section: utils
 Priority: optional
 Architecture: all
 Maintainer: Michael Williams <mjw11343@gmail.com>
-Depends: python3 (>= 3.10), python3-gi, gir1.2-gtk-3.0
+Depends: python3 (>= 3.10), python3-gi, gir1.2-gtk-3.0, man-db
 Recommends: tealdeer | tldr, policykit-1 | pkexec, wl-clipboard | xclip
+Conflicts: cmddeck
+Replaces: cmddeck
 Suggests: xdotool | wtype
 Description: Native Debian desktop command companion
- cmddeck discovers system commands across $PATH, shell built-ins, aliases,
+ deck-for-cmd discovers system commands across $PATH, shell built-ins, aliases,
  and password-gated /sbin directories, enriches them with tldr and whatis
  summaries, and provides a fast GTK pop-up and full searchable catalog with
  structure-only (argument-stripped) usage tracking.

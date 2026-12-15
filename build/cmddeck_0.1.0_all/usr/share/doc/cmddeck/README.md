@@ -8,6 +8,10 @@
 - **Structure-Only History & Secret Guard**: Strips positional arguments and flag values into `<arg>` placeholders while keeping command names and structural flags. Leading-space commands and sensitive patterns (`password`, `token`, `api_key`, `Authorization`, SSH keys, etc.) are dropped before touching SQLite.
 - **Password-Gated `sudo` Mode**: Unlocks `/sbin` commands and `sudo` recipes for a 5-minute window via graphical Polkit (`pkexec`) or a transient password prompt (`sudo -S -v`), with instant one-click lock.
 - **Quick Deck Pop-Up & Full Explorer**: Launch `cmddeck --popup` via a desktop shortcut for instant access to pinned commands, saved recipes, and frequent command structures with interactive `<placeholder>` filling.
+- **Beginner Mode (on by default)**: Shows about 60 everyday commands in plain English and hides the rest. Pinned, used, and aliased commands always stay visible. Turn it off in the Explorer footer.
+- **"I Want To…" Learn Page**: Finds commands by goal ("Why is my disk full?"), with a glossary of Linux basics and common mistakes.
+- **Flag-by-Flag Breakdown**: Splits any command into clickable pills, so `tar -xzvf` explains `-x`, `-z`, `-v`, and `-f` separately.
+- **Safe Preview**: Says what a risky command could change and offers a read-only or print-only version to copy instead. In Beginner Mode this appears before any caution or `sudo` command is copied. cmddeck never runs the command itself.
 - **Automatic `apt` Refresh Hook**: Ships `/etc/apt/apt.conf.d/90cmddeck-refresh` so installing or removing `.deb` packages automatically triggers a catalog refresh.
 
 ## Repository Layout
@@ -23,6 +27,8 @@ cmddeck/
 │   ├── config.py                 # User settings (~/.config/cmddeck/config.json)
 │   ├── db.py                     # SQLite schema & user/system data separation
 │   ├── indexer.py                # Command discovery & doc enrichment
+│   ├── learning.py               # Beginner content, flag breakdown & safe alternatives
+│   ├── learning_ui.py            # Breakdown pills, Safe Preview & glossary widgets
 │   ├── normalizer.py             # Argument stripping & secret redaction
 │   ├── sudo_auth.py              # Transient sudo / pkexec session helper
 │   └── ui_app.py                 # GTK 3 Quick Pop-Up & Full Explorer UI
@@ -37,6 +43,8 @@ cmddeck/
 │   ├── setup-shortcut.sh         # Helper to bind cmddeck --popup shortcut
 │   └── shell-hook.sh             # Optional bash/zsh hook for structure-only tracking
 ├── tests/
+│   ├── test_cmddeck.py           # Unit tests for config, DB, indexer, sudo & CLI
+│   ├── test_learning.py          # Unit tests for breakdowns, impacts & safe commands
 │   └── test_normalizer.py        # Unit tests for normalizer & SQLite persistence
 ├── LICENSE
 ├── Makefile
@@ -61,6 +69,7 @@ sudo apt install ./build/cmddeck_0.1.0_all.deb
 ```bash
 cmddeck --popup          # Open the Quick Deck pop-up (bind to a global shortcut)
 cmddeck --explorer       # Open the Full Command Catalog & Explorer window
+cmddeck --learn          # Open the beginner "I want to…" page
 cmddeck --index          # Manually re-index commands
 cmddeck --search tar     # Search indexed commands in the terminal
 cmddeck --pin systemctl  # Pin a command to the Quick Deck

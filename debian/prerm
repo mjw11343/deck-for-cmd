@@ -1,16 +1,10 @@
 #!/bin/sh
 set -e
 
-if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
-    rm -rf /var/lib/cmddeck
-    if [ -n "${SUDO_USER:-}" ] && command -v gnome-extensions >/dev/null 2>&1; then
-        USER_UID="$(id -u "$SUDO_USER" 2>/dev/null || true)"
-        if [ -n "$USER_UID" ] && [ -S "/run/user/$USER_UID/bus" ]; then
-            su - "$SUDO_USER" -c \
-                "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$USER_UID/bus gnome-extensions disable cmddeck@local" \
-                >/dev/null 2>&1 || true
-        fi
-    fi
+if [ "$1" = "remove" ]; then
+    /usr/lib/deck-for-cmd/user-setup.sh --remove >/dev/null 2>&1 || true
+    rm -rf /var/lib/deck-for-cmd
 fi
+rm -rf /usr/lib/deck-for-cmd/deck_for_cmd/__pycache__
 
 exit 0

@@ -1,0 +1,10 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = "remove" ]; then
+    /usr/lib/deck-for-cmd/user-setup.sh --remove >/dev/null 2>&1 || true
+    rm -rf /var/lib/deck-for-cmd
+fi
+rm -rf /usr/lib/deck-for-cmd/deck_for_cmd/__pycache__
+
+exit 0

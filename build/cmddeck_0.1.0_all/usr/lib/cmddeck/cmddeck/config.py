@@ -19,6 +19,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "popup_height": 540,
     "dark_mode": True,
     "keep_above": False,
+    "beginner_mode": True,
 }
 
 

@@ -1,7 +1,0 @@
-{
-  "uuid": "cmddeck@local",
-  "name": "cmddeck Top Bar Companion",
-  "description": "Adds a top-right panel icon next to WiFi/Volume to open cmddeck Quick Deck on single click or pin it above other windows on double click.",
-  "shell-version": ["45", "46", "47", "48"],
-  "version": 1
-}

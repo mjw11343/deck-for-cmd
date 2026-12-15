@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import threading
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, NamedTuple, Optional
 
 import gi
 
@@ -19,6 +19,23 @@ from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 from .config import load_config, save_config
 from .db import CommandDB
 from .indexer import is_destructive_command, scan_system_commands
+from .learning import (
+    ESSENTIAL_COMMANDS,
+    STARTER_PACKS,
+    get_example_command,
+    get_impact_and_safe_alternative,
+    get_plain_summary,
+    get_value_hint,
+    is_beginner_friendly_command,
+    search_starters,
+)
+from .learning_ui import (
+    LEARNING_DARK_CSS,
+    LEARNING_LIGHT_CSS,
+    CommandBreakdown,
+    SafePreviewDialog,
+    build_glossary,
+)
 from .normalizer import record_safe_usage
 from .sudo_auth import (
     is_sudo_active,
@@ -285,7 +302,7 @@ def apply_theme(dark_mode: bool) -> None:
             screen, _CSS_PROVIDER, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
         )
 
-    css = DARK_CSS if dark_mode else LIGHT_CSS
+    css = DARK_CSS + LEARNING_DARK_CSS if dark_mode else LIGHT_CSS + LEARNING_LIGHT_CSS
     _CSS_PROVIDER.load_from_data(css.encode("utf-8"))
 
 
@@ -435,11 +452,10 @@ class PlaceholderDialog(Gtk.Dialog):
             warn_lbl.set_line_wrap(True)
             box.add(warn_lbl)
 
-        preview = Gtk.Label()
-        preview.set_markup(f"<tt>{GLib.markup_escape_text(template)}</tt>")
-        preview.set_xalign(0)
-        preview.set_line_wrap(True)
-        box.add(preview)
+        self.preview_label = Gtk.Label()
+        self.preview_label.set_xalign(0)
+        self.preview_label.set_line_wrap(True)
+        box.add(self.preview_label)
 
         seen: List[str] = []
         for match in PLACEHOLDER_RE.finditer(template):
@@ -455,13 +471,33 @@ class PlaceholderDialog(Gtk.Dialog):
             entry.set_placeholder_text(f"<{key}>")
             entry.set_hexpand(True)
             entry.set_activates_default(True)
+            entry.connect("changed", lambda _e: self._update_preview())
             grid.attach(lbl, 0, row_idx, 1, 1)
             grid.attach(entry, 1, row_idx, 1, 1)
             self.entries[key] = entry
 
         box.add(grid)
+
+        self.hint_label = Gtk.Label()
+        self.hint_label.set_xalign(0)
+        self.hint_label.set_line_wrap(True)
+        self.hint_label.set_max_width_chars(50)
+        self.hint_label.get_style_context().add_class("status-warn")
+        box.add(self.hint_label)
+
+        self._update_preview()
         self.set_default_response(Gtk.ResponseType.OK)
         self.show_all()
+
+    def _update_preview(self) -> None:
+        self.preview_label.set_markup(
+            f"<tt>{GLib.markup_escape_text(self.build_command())}</tt>"
+        )
+        hints = [
+            get_value_hint(self.template, key, entry.get_text())
+            for key, entry in self.entries.items()
+        ]
+        self.hint_label.set_text("\n".join(h for h in hints if h))
 
     def build_command(self) -> str:
         result = self.template
@@ -470,6 +506,75 @@ class PlaceholderDialog(Gtk.Dialog):
             if val:
                 result = result.replace(f"<{key}>", val)
         return result
+
+
+def command_text_for(item: Dict[str, Any], beginner_mode: bool) -> str:
+    """Return the text a catalog entry copies.
+
+    Beginner Mode offers a worked example where others get the bare name.
+    """
+    text = item.get("custom_template") or item.get("example_structure") or item["name"]
+    if beginner_mode and text == item["name"]:
+        return get_example_command(text) or text
+    return text
+
+
+def is_flagged_alias(item: Dict[str, Any]) -> bool:
+    """True for a [caution] alias, whose text does not reveal what it runs."""
+    return item.get("scope") == "alias" and bool(item.get("is_destructive"))
+
+
+class ChosenCommand(NamedTuple):
+    text: str
+    is_original: bool  # False when a safe or print-only version was chosen
+    is_risky: bool
+
+
+def choose_command_text(
+    parent: Gtk.Window,
+    template: str,
+    scope: str = "user",
+    flagged: bool = False,
+    force_preview: bool = False,
+) -> Optional[ChosenCommand]:
+    """Fill placeholders and, when warranted, show the safe preview.
+
+    Returns None if the user cancels. Beginner Mode previews every [caution] or
+    sudo command before it is copied; otherwise only `force_preview` does.
+    """
+    text = template
+    if PLACEHOLDER_RE.search(text):
+        impact = get_impact_and_safe_alternative(text, scope=scope, flagged=flagged)
+        dlg = PlaceholderDialog(parent, text, warning_text=impact["impact"] if impact else None)
+        response = dlg.run()
+        text = dlg.build_command()
+        dlg.destroy()
+        if response != Gtk.ResponseType.OK:
+            return None
+
+    impact = get_impact_and_safe_alternative(text, scope=scope, flagged=flagged)
+    is_risky = flagged or is_destructive_command(text) or (
+        impact is not None and impact["level"] == "danger"
+    )
+    needs_preview = is_risky or scope == "sudo" or re.search(r"\bsudo\b", text) is not None
+    if not force_preview and not (needs_preview and load_config()["beginner_mode"]):
+        return ChosenCommand(text, True, is_risky)
+
+    preview = SafePreviewDialog(parent, text, scope=scope, flagged=flagged)
+    response = preview.run()
+    chosen = preview.chosen_text(response)
+    preview.destroy()
+    if chosen is None:
+        return None
+    is_original = response == Gtk.ResponseType.OK
+    return ChosenCommand(chosen, is_original, is_risky and is_original)
+
+
+def _scrolled(child: Gtk.Widget) -> Gtk.ScrolledWindow:
+    scroll = Gtk.ScrolledWindow()
+    scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    scroll.add(child)
+    return scroll
 
 
 class PasswordPromptDialog(Gtk.Dialog):
@@ -550,10 +655,10 @@ class QuickPopupWindow(Gtk.Window):
         self.header.pack_start(self.theme_btn)
 
         # Right HeaderBar: Explorer (Search) + sudo
-        explorer_btn = Gtk.Button(label="Search & Explorer →")
-        explorer_btn.get_style_context().add_class("accent-btn")
-        explorer_btn.connect("clicked", self._on_open_explorer)
-        self.header.pack_end(explorer_btn)
+        self.explorer_btn = Gtk.Button()
+        self.explorer_btn.get_style_context().add_class("accent-btn")
+        self.explorer_btn.connect("clicked", self._on_open_explorer)
+        self.header.pack_end(self.explorer_btn)
 
         self.sudo_btn = Gtk.Button()
         self.sudo_btn.connect("clicked", self._on_toggle_sudo)
@@ -749,16 +854,12 @@ class QuickPopupWindow(Gtk.Window):
         box.set_hexpand(True)
 
         top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        if kind == "recipe":
+        if kind == "command":
+            title_text = item["name"]
+            cmd_text = command_text_for(item, self.config["beginner_mode"])
+        else:
             title_text = item["title"]
             cmd_text = item["template"]
-        else:
-            title_text = item["name"]
-            cmd_text = (
-                item.get("custom_template")
-                or item.get("example_structure")
-                or item["name"]
-            )
 
         title_lbl = Gtk.Label()
         title_lbl.set_markup(f"<b>{GLib.markup_escape_text(title_text)}</b>")
@@ -791,11 +892,26 @@ class QuickPopupWindow(Gtk.Window):
         use_btn.connect("clicked", lambda _b, r=row: self._activate_row_item(r))
         outer.pack_end(use_btn, False, False, 0)
 
+        explain_btn = Gtk.Button(label="Explain")
+        explain_btn.set_tooltip_text("See what each part does, and safer versions, before copying")
+        explain_btn.set_valign(Gtk.Align.CENTER)
+        explain_btn.connect(
+            "clicked", lambda _b, r=row: self._activate_row_item(r, force_preview=True)
+        )
+        outer.pack_end(explain_btn, False, False, 0)
+
         row.add(outer)
         self.listbox.add(row)
 
+    def on_beginner_mode_changed(self, enabled: bool) -> None:
+        self.config["beginner_mode"] = enabled
+        self.refresh()
+
     def refresh(self) -> None:
         self._update_sudo_button()
+        self.explorer_btn.set_label(
+            "Learn & Explore →" if self.config["beginner_mode"] else "Search & Explorer →"
+        )
         for child in self.listbox.get_children():
             self.listbox.remove(child)
 
@@ -834,7 +950,14 @@ class QuickPopupWindow(Gtk.Window):
             for item in top_used:
                 self._add_item_row(item, "command")
 
-        if not (pinned or recipes or top_used):
+        # Plain-English goals ("why is my disk full") are found by searching.
+        starters = search_starters(query)[:6] if query and self.config["beginner_mode"] else []
+        if starters:
+            self._add_section_header("I want to…")
+            for goal in starters:
+                self._add_item_row({"title": goal["goal"], "template": goal["template"]}, "starter")
+
+        if not (pinned or recipes or top_used or starters):
             self._add_section_header("No matches yet — click Search & Explorer to browse & pin commands")
 
         self.listbox.show_all()
@@ -842,44 +965,33 @@ class QuickPopupWindow(Gtk.Window):
     def _on_row_activated(self, _listbox: Gtk.ListBox, row: Gtk.ListBoxRow) -> None:
         self._activate_row_item(row)
 
-    def _activate_row_item(self, row: Gtk.ListBoxRow) -> None:
+    def _activate_row_item(self, row: Gtk.ListBoxRow, force_preview: bool = False) -> None:
         item = getattr(row, "item_data", None)
         kind = getattr(row, "item_kind", None)
         if not item:
             return
 
-        if kind == "recipe":
-            text_to_use = item["template"]
+        if kind == "command":
+            template = command_text_for(item, self.config["beginner_mode"])
         else:
-            text_to_use = (
-                item.get("custom_template")
-                or item.get("example_structure")
-                or item["name"]
-            )
-
-        is_risky = bool(item.get("is_destructive")) or is_destructive_command(text_to_use)
-        is_sudo = item.get("scope") == "sudo"
-        warn_parts = []
-        if is_sudo:
-            warn_parts.append("Requires sudo privileges")
-        if is_risky:
-            warn_parts.append("Potentially destructive command — double-check paths and flags")
-        warning_text = " • ".join(warn_parts) if warn_parts else None
-
-        if PLACEHOLDER_RE.search(text_to_use):
-            dlg = PlaceholderDialog(self, text_to_use, warning_text=warning_text)
-            resp = dlg.run()
-            if resp != Gtk.ResponseType.OK:
-                dlg.destroy()
-                return
-            text_to_use = dlg.build_command()
-            dlg.destroy()
+            template = item["template"]
+        chosen = choose_command_text(
+            self,
+            template,
+            scope=item.get("scope", "user"),
+            flagged=is_flagged_alias(item),
+            force_preview=force_preview,
+        )
+        if chosen is None:
+            return
+        text_to_use, is_risky = chosen.text, chosen.is_risky
 
         copy_to_clipboard(text_to_use)
-        if kind == "recipe":
-            self.db.increment_recipe_usage(int(item["id"]))
-        else:
-            record_safe_usage(text_to_use, self.db)
+        if chosen.is_original:
+            if kind == "recipe":
+                self.db.increment_recipe_usage(int(item["id"]))
+            else:
+                record_safe_usage(text_to_use, self.db)
 
         if self.type_check.get_active():
             self.hide()
@@ -921,7 +1033,10 @@ class FullExplorerWindow(Gtk.Window):
         self._keep_above = bool(keep_above)
         self.selected_command: Optional[Dict[str, Any]] = None
         self.selected_recipe: Optional[Dict[str, Any]] = None
+        self.selected_starter: Optional[Dict[str, str]] = None
         self._all_commands_cache: List[Dict[str, Any]] = []
+        self._updating_ui = False
+        self._updating_nav = False
 
         self.set_default_size(1040, 680)
         self.set_position(Gtk.WindowPosition.CENTER)
@@ -941,15 +1056,18 @@ class FullExplorerWindow(Gtk.Window):
         self.stack.set_transition_type(Gtk.StackTransitionType.SLIDE_LEFT_RIGHT)
         self.stack.set_transition_duration(180)
 
+        self.nav_learn_btn = Gtk.ToggleButton(label="Learn")
         self.nav_catalog_btn = Gtk.ToggleButton(label="Search")
         self.nav_recipes_btn = Gtk.ToggleButton(label="Recipes")
         self.nav_all_btn = Gtk.ToggleButton(label="All Commands")
 
+        self.nav_learn_btn.connect("clicked", lambda _: self._switch_page("learn"))
         self.nav_catalog_btn.connect("clicked", lambda _: self._switch_page("catalog"))
         self.nav_recipes_btn.connect("clicked", lambda _: self._switch_page("recipes"))
         self.nav_all_btn.connect("clicked", lambda _: self._switch_page("all"))
 
         nav_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        nav_box.pack_start(self.nav_learn_btn, False, False, 0)
         nav_box.pack_start(self.nav_catalog_btn, False, False, 0)
         nav_box.pack_start(self.nav_recipes_btn, False, False, 0)
         nav_box.pack_start(self.nav_all_btn, False, False, 0)
@@ -979,6 +1097,8 @@ class FullExplorerWindow(Gtk.Window):
         outer.set_margin_end(14)
         self.add(outer)
 
+        # Beginner landing page: goals, explanations, glossary
+        self.stack.add_named(self._build_learn_page(), "learn")
         # Level 2A: Search & Details
         self.stack.add_named(self._build_catalog_page(), "catalog")
         # Level 2B: Recipes Manager
@@ -1007,11 +1127,21 @@ class FullExplorerWindow(Gtk.Window):
         self.pause_check.connect("toggled", self._on_toggle_pause)
         footer.pack_end(self.pause_check, False, False, 0)
 
+        self.beginner_check = Gtk.CheckButton(label="Beginner Mode")
+        self.beginner_check.set_tooltip_text(
+            "Show only everyday commands, in plain English, and preview risky ones before copying"
+        )
+        self.beginner_check.set_active(self.config["beginner_mode"])
+        self.beginner_check.connect(
+            "toggled", lambda btn: self.app_ref.set_beginner_mode(btn.get_active())
+        )
+        footer.pack_end(self.beginner_check, False, False, 0)
+
         outer.pack_start(footer, False, False, 0)
 
-        self._updating_ui = False
         self._apply_keep_above_state()
         self._update_theme_button()
+        self.reload_starters()
         self.reload_commands()
         self.reload_recipes()
         self.reload_all_commands()
@@ -1022,9 +1152,13 @@ class FullExplorerWindow(Gtk.Window):
         self._switch_page(page_name)
 
     def _switch_page(self, page_name: str) -> None:
+        # set_active() below emits "clicked", which would call back into here.
+        if self._updating_nav:
+            return
         self._updating_nav = True
         try:
             self.stack.set_visible_child_name(page_name)
+            self.nav_learn_btn.set_active(page_name == "learn")
             self.nav_catalog_btn.set_active(page_name == "catalog")
             self.nav_recipes_btn.set_active(page_name == "recipes")
             self.nav_all_btn.set_active(page_name == "all")
@@ -1054,6 +1188,137 @@ class FullExplorerWindow(Gtk.Window):
         save_config(self.config)
         apply_theme(dark)
         self._update_theme_button()
+
+    def on_beginner_mode_changed(self, enabled: bool) -> None:
+        self.config["beginner_mode"] = enabled
+        self.beginner_check.set_active(enabled)
+        self.reload_commands()
+        self.reload_all_commands()
+
+    # ---- Learn (beginner landing page) ----
+
+    def _build_learn_page(self) -> Gtk.Widget:
+        paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
+        paned.set_position(400)
+
+        left_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        heading = Gtk.Label()
+        heading.set_markup("<big><b>I want to…</b></big>")
+        heading.set_xalign(0)
+        left_box.pack_start(heading, False, False, 0)
+
+        self.starter_search_entry = Gtk.SearchEntry()
+        self.starter_search_entry.set_placeholder_text("Try: disk full, find a file, permission…")
+        self.starter_search_entry.connect("search-changed", lambda _: self.reload_starters())
+        left_box.pack_start(self.starter_search_entry, False, False, 0)
+
+        self.starter_listbox = Gtk.ListBox()
+        self.starter_listbox.connect("row-selected", self._on_starter_selected)
+        left_box.pack_start(_scrolled(self.starter_listbox), True, True, 0)
+        paned.pack1(left_box, resize=True, shrink=False)
+
+        right_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        right_box.get_style_context().add_class("card-box")
+
+        self.starter_title = Gtk.Label()
+        self.starter_title.set_xalign(0)
+        self.starter_title.set_line_wrap(True)
+        self.starter_title.set_max_width_chars(40)
+        right_box.pack_start(self.starter_title, False, False, 0)
+
+        self.starter_command = Gtk.Label()
+        self.starter_command.set_xalign(0)
+        self.starter_command.set_line_wrap(True)
+        self.starter_command.set_max_width_chars(40)
+        self.starter_command.get_style_context().add_class("cmd-mono")
+        right_box.pack_start(self.starter_command, False, False, 0)
+
+        self.starter_note = Gtk.Label()
+        self.starter_note.set_xalign(0)
+        self.starter_note.set_line_wrap(True)
+        self.starter_note.set_max_width_chars(40)
+        self.starter_note.get_style_context().add_class("muted-label")
+        right_box.pack_start(self.starter_note, False, False, 0)
+
+        self.starter_breakdown = CommandBreakdown()
+        right_box.pack_start(self.starter_breakdown, False, False, 0)
+
+        btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.starter_copy_btn = Gtk.Button(label="Copy / Use")
+        self.starter_copy_btn.get_style_context().add_class("accent-btn")
+        self.starter_copy_btn.connect("clicked", lambda _: self._use_starter())
+        btn_row.pack_start(self.starter_copy_btn, False, False, 0)
+        self.starter_preview_btn = Gtk.Button(label="Safe Preview…")
+        self.starter_preview_btn.connect("clicked", lambda _: self._use_starter(force_preview=True))
+        btn_row.pack_start(self.starter_preview_btn, False, False, 0)
+        right_box.pack_start(btn_row, False, False, 0)
+
+        right_box.pack_start(Gtk.Separator(), False, False, 4)
+        right_box.pack_start(build_glossary(), False, False, 0)
+
+        right_scroll = _scrolled(right_box)
+        right_scroll.set_margin_start(12)
+        paned.pack2(right_scroll, resize=True, shrink=False)
+        return paned
+
+    def reload_starters(self) -> None:
+        for child in self.starter_listbox.get_children():
+            self.starter_listbox.remove(child)
+
+        subtitles = {pack["category"]: pack["subtitle"] for pack in STARTER_PACKS}
+        first: Optional[Gtk.ListBoxRow] = None
+        category = None
+        for item in search_starters(self.starter_search_entry.get_text()):
+            if item["category"] != category:
+                category = item["category"]
+                header = Gtk.ListBoxRow()
+                header.set_selectable(False)
+                header.set_activatable(False)
+                header_lbl = Gtk.Label(label=category)
+                header_lbl.set_tooltip_text(subtitles[category])
+                header_lbl.set_xalign(0)
+                header_lbl.set_margin_top(6)
+                header_lbl.get_style_context().add_class("section-header")
+                header.add(header_lbl)
+                self.starter_listbox.add(header)
+
+            row = Gtk.ListBoxRow()
+            row.starter_data = item  # type: ignore[attr-defined]
+            lbl = Gtk.Label(label=item["goal"])
+            lbl.set_xalign(0)
+            lbl.set_line_wrap(True)
+            lbl.set_max_width_chars(36)
+            for side in ("top", "bottom", "start", "end"):
+                getattr(lbl, f"set_margin_{side}")(4)
+            row.add(lbl)
+            self.starter_listbox.add(row)
+            first = first or row
+
+        self.starter_listbox.show_all()
+        if first:
+            self.starter_listbox.select_row(first)
+        else:
+            self.selected_starter = None
+            self.starter_title.set_text("No goals match. Try a simpler word, or the Search tab.")
+            self.starter_command.set_text("")
+            self.starter_note.set_text("")
+            self.starter_breakdown.set_command("")
+        self.starter_copy_btn.set_sensitive(first is not None)
+        self.starter_preview_btn.set_sensitive(first is not None)
+
+    def _on_starter_selected(self, _listbox: Gtk.ListBox, row: Optional[Gtk.ListBoxRow]) -> None:
+        item = getattr(row, "starter_data", None)
+        if not item:
+            return
+        self.selected_starter = item
+        self.starter_title.set_markup(f"<big><b>{GLib.markup_escape_text(item['goal'])}</b></big>")
+        self.starter_command.set_text(item["template"])
+        self.starter_note.set_text(item["note"])
+        self.starter_breakdown.set_command(item["template"])
+
+    def _use_starter(self, force_preview: bool = False) -> None:
+        if self.selected_starter:
+            self._use_text(self.selected_starter["template"], force_preview=force_preview)
 
     def _build_catalog_page(self) -> Gtk.Widget:
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
@@ -1088,15 +1353,19 @@ class FullExplorerWindow(Gtk.Window):
         paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
         paned.set_position(340)
 
-        left_scroll = Gtk.ScrolledWindow()
-        left_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        left_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         self.cmd_listbox = Gtk.ListBox()
         self.cmd_listbox.connect("row-selected", self._on_command_selected)
-        left_scroll.add(self.cmd_listbox)
-        paned.pack1(left_scroll, resize=True, shrink=False)
+        left_box.pack_start(_scrolled(self.cmd_listbox), True, True, 0)
+
+        self.show_hidden_btn = Gtk.Button()
+        self.show_hidden_btn.set_no_show_all(True)
+        self.show_hidden_btn.set_tooltip_text("Turns off Beginner Mode")
+        self.show_hidden_btn.connect("clicked", lambda _: self.app_ref.set_beginner_mode(False))
+        left_box.pack_start(self.show_hidden_btn, False, False, 0)
+        paned.pack1(left_box, resize=True, shrink=False)
 
         right_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        right_box.set_margin_start(12)
         right_box.get_style_context().add_class("card-box")
 
         header_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -1108,6 +1377,10 @@ class FullExplorerWindow(Gtk.Window):
         self.pin_toggle = Gtk.ToggleButton(label="Pin to Quick Deck")
         self.pin_toggle.connect("toggled", self._on_pin_toggled)
         header_row.pack_start(self.pin_toggle, False, False, 0)
+
+        preview_btn = Gtk.Button(label="Safe Preview…")
+        preview_btn.connect("clicked", self._on_preview_selected)
+        header_row.pack_start(preview_btn, False, False, 0)
 
         copy_btn = Gtk.Button(label="Copy / Use")
         copy_btn.get_style_context().add_class("accent-btn")
@@ -1121,8 +1394,17 @@ class FullExplorerWindow(Gtk.Window):
         self.meta_label.get_style_context().add_class("muted-label")
         right_box.pack_start(self.meta_label, False, False, 0)
 
+        self.example_label = Gtk.Label()
+        self.example_label.set_xalign(0)
+        self.example_label.set_line_wrap(True)
+        self.example_label.set_max_width_chars(40)
+        right_box.pack_start(self.example_label, False, False, 0)
+
+        self.cmd_breakdown = CommandBreakdown()
+        right_box.pack_start(self.cmd_breakdown, False, False, 0)
+
         doc_scroll = Gtk.ScrolledWindow()
-        doc_scroll.set_min_content_height(190)
+        doc_scroll.set_min_content_height(150)
         self.doc_view = Gtk.TextView()
         self.doc_view.set_editable(False)
         self.doc_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
@@ -1138,6 +1420,7 @@ class FullExplorerWindow(Gtk.Window):
         right_box.pack_start(tmpl_lbl, False, False, 0)
 
         self.template_entry = Gtk.Entry()
+        self.template_entry.connect("changed", lambda _: self._update_command_breakdown())
         right_box.pack_start(self.template_entry, False, False, 0)
 
         note_lbl = Gtk.Label(label="Personal Note:")
@@ -1153,7 +1436,9 @@ class FullExplorerWindow(Gtk.Window):
         save_row.pack_start(save_btn, False, False, 0)
         right_box.pack_start(save_row, False, False, 0)
 
-        paned.pack2(right_box, resize=True, shrink=False)
+        right_scroll = _scrolled(right_box)
+        right_scroll.set_margin_start(12)
+        paned.pack2(right_scroll, resize=True, shrink=False)
         page.pack_start(paned, True, True, 0)
         return page
 
@@ -1176,7 +1461,6 @@ class FullExplorerWindow(Gtk.Window):
         paned.pack1(left_box, resize=True, shrink=False)
 
         right_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        right_box.set_margin_start(12)
         right_box.get_style_context().add_class("card-box")
 
         top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -1190,9 +1474,13 @@ class FullExplorerWindow(Gtk.Window):
         new_btn.connect("clicked", self._on_new_recipe)
         top_row.pack_start(new_btn, False, False, 0)
 
+        preview_btn = Gtk.Button(label="Safe Preview…")
+        preview_btn.connect("clicked", lambda _: self._use_recipe(force_preview=True))
+        top_row.pack_start(preview_btn, False, False, 0)
+
         use_btn = Gtk.Button(label="Copy / Use Recipe")
         use_btn.get_style_context().add_class("accent-btn")
-        use_btn.connect("clicked", self._on_use_recipe)
+        use_btn.connect("clicked", lambda _: self._use_recipe())
         top_row.pack_start(use_btn, False, False, 0)
         right_box.pack_start(top_row, False, False, 0)
 
@@ -1208,7 +1496,11 @@ class FullExplorerWindow(Gtk.Window):
         right_box.pack_start(tmpl_lbl, False, False, 0)
         self.recipe_template_entry = Gtk.Entry()
         self.recipe_template_entry.set_placeholder_text("e.g., journalctl -u <service_name> -n 50 --no-pager")
+        self.recipe_template_entry.connect("changed", lambda _: self._update_recipe_breakdown())
         right_box.pack_start(self.recipe_template_entry, False, False, 0)
+
+        self.recipe_breakdown = CommandBreakdown()
+        right_box.pack_start(self.recipe_breakdown, False, False, 0)
 
         scope_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         scope_lbl = Gtk.Label(label="Scope:")
@@ -1217,6 +1509,7 @@ class FullExplorerWindow(Gtk.Window):
         self.recipe_scope_combo.append("user", "user")
         self.recipe_scope_combo.append("sudo", "sudo")
         self.recipe_scope_combo.set_active(0)
+        self.recipe_scope_combo.connect("changed", lambda _: self._update_recipe_breakdown())
         scope_row.pack_start(self.recipe_scope_combo, False, False, 0)
         right_box.pack_start(scope_row, False, False, 0)
 
@@ -1232,7 +1525,9 @@ class FullExplorerWindow(Gtk.Window):
         btn_row.pack_start(self.delete_recipe_btn, False, False, 0)
         right_box.pack_start(btn_row, False, False, 0)
 
-        paned.pack2(right_box, resize=True, shrink=False)
+        right_scroll = _scrolled(right_box)
+        right_scroll.set_margin_start(12)
+        paned.pack2(right_scroll, resize=True, shrink=False)
         return paned
 
     def _build_all_commands_page(self) -> Gtk.Widget:
@@ -1270,8 +1565,8 @@ class FullExplorerWindow(Gtk.Window):
         top_bar.pack_end(self.all_count_label, False, False, 0)
         page.pack_start(top_bar, False, False, 0)
 
-        # Columns: name, scope, package, summary, pinned_str, uses, search_blob
-        self.all_store = Gtk.ListStore(str, str, str, str, str, int, str)
+        # Columns: name, scope, package, summary, pinned_str, uses, search_blob, beginner_friendly
+        self.all_store = Gtk.ListStore(str, str, str, str, str, int, str, bool)
         self.all_filter_model = self.all_store.filter_new()
         self.all_filter_model.set_visible_func(self._all_row_visible)
 
@@ -1324,6 +1619,9 @@ class FullExplorerWindow(Gtk.Window):
         scope_filter = self.all_scope_combo.get_active_id() or "all"
         query = self.all_filter_entry.get_text().strip().lower()
 
+        if self.config["beginner_mode"] and not model[tree_iter][7]:
+            return False
+
         scope = model[tree_iter][1]
         pinned_str = model[tree_iter][4]
         blob = model[tree_iter][6]
@@ -1345,7 +1643,8 @@ class FullExplorerWindow(Gtk.Window):
         self.all_filter_model.refilter()
         shown = len(self.all_filter_model)
         total = len(self.all_store)
-        self.all_count_label.set_text(f"Showing {shown} of {total} commands")
+        suffix = " (Beginner Mode)" if self.config["beginner_mode"] else ""
+        self.all_count_label.set_text(f"Showing {shown} of {total} commands{suffix}")
 
     def reload_all_commands(self) -> None:
         sudo_active = is_sudo_active(self.db)
@@ -1356,18 +1655,20 @@ class FullExplorerWindow(Gtk.Window):
         for item in rows:
             summary_raw = item.get("man_summary") or item.get("tldr_summary") or ""
             first_line = summary_raw.splitlines()[0] if summary_raw else ""
+            plain = get_plain_summary(item["name"]) if self.config["beginner_mode"] else None
             pkg = item.get("package_name") or ""
             pinned_str = "★" if item.get("pinned") else ""
             warn_tag = "[!]" if item.get("is_destructive") else ""
-            blob = f"{item['name']} {item['scope']} {pkg} {summary_raw} {item.get('user_note', '')} {warn_tag}".lower()
+            blob = f"{item['name']} {item['scope']} {pkg} {summary_raw} {item.get('user_note', '')} {plain or ''} {warn_tag}".lower()
             self.all_store.append([
                 item["name"],
                 item["scope"],
                 pkg,
-                first_line,
+                plain or first_line,
                 pinned_str,
                 int(item.get("use_count", 0)),
                 blob,
+                is_beginner_friendly_command(item),
             ])
 
         self.nav_all_btn.set_label(f"All Commands ({len(rows)})")
@@ -1486,12 +1787,35 @@ class FullExplorerWindow(Gtk.Window):
         for child in self.cmd_listbox.get_children():
             self.cmd_listbox.remove(child)
 
+        beginner = self.config["beginner_mode"]
+        query = self.search_entry.get_text().strip()
+        scope_filter = self.scope_combo.get_active_id()
+        # Filter after an unlimited search: a limit could drop essentials.
         rows = self.db.search_commands(
-            query=self.search_entry.get_text(),
+            query=query,
             include_sudo=sudo_active,
-            scope_filter=self.scope_combo.get_active_id(),
-            limit=300,
+            scope_filter=scope_filter,
+            limit=None if beginner else 300,
         )
+        hidden = 0
+        if beginner:
+            found = len(rows)
+            rows = [r for r in rows if is_beginner_friendly_command(r)]
+            hidden = found - len(rows)
+            if query:
+                # Also match the plain-English summaries, which the DB lacks.
+                seen = {r["name"] for r in rows}
+                rows += [
+                    r
+                    for r in self.db.search_commands(
+                        include_sudo=sudo_active, scope_filter=scope_filter, limit=None
+                    )
+                    if r["name"] not in seen
+                    and r["name"] in ESSENTIAL_COMMANDS
+                    and query.lower() in (get_plain_summary(r["name"]) or "").lower()
+                ]
+        self.show_hidden_btn.set_label(f"Beginner Mode hides {hidden} more. Show all")
+        self.show_hidden_btn.set_visible(hidden > 0)
 
         for item in rows:
             row = Gtk.ListBoxRow()
@@ -1507,11 +1831,22 @@ class FullExplorerWindow(Gtk.Window):
             lbl.set_xalign(0)
             lbl.set_hexpand(True)
             row.name_label = lbl  # type: ignore[attr-defined]
-            box.pack_start(lbl, True, True, 0)
+            essential = beginner and item["name"] in ESSENTIAL_COMMANDS
+            if essential:
+                text_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+                text_box.pack_start(lbl, False, False, 0)
+                sub = Gtk.Label(label=get_plain_summary(item["name"]))
+                sub.set_xalign(0)
+                sub.set_ellipsize(Pango.EllipsizeMode.END)
+                sub.get_style_context().add_class("muted-label")
+                text_box.pack_start(sub, False, False, 0)
+                box.pack_start(text_box, True, True, 0)
+            else:
+                box.pack_start(lbl, True, True, 0)
 
-            scope_lbl = Gtk.Label(label=item["scope"])
-            scope_lbl.get_style_context().add_class("muted-label")
-            box.pack_end(scope_lbl, False, False, 0)
+            tag = Gtk.Label(label="essential" if essential else item["scope"])
+            tag.get_style_context().add_class("essential-tag" if essential else "muted-label")
+            box.pack_end(tag, False, False, 0)
 
             row.add(box)
             self.cmd_listbox.add(row)
@@ -1548,9 +1883,12 @@ class FullExplorerWindow(Gtk.Window):
             self.note_entry.set_text(item.get("user_note") or "")
 
             doc_parts = []
+            plain = get_plain_summary(item["name"]) if self.config["beginner_mode"] else None
+            if plain:
+                doc_parts.append("=== In plain English ===\n" + plain)
             if item.get("tldr_summary"):
                 doc_parts.append("=== tldr Examples ===\n" + item["tldr_summary"])
-            if item.get("man_summary"):
+            if item.get("man_summary") and not plain:
                 doc_parts.append("=== Summary ===\n" + item["man_summary"])
             if item.get("example_structure"):
                 doc_parts.append("=== Learned Structure ===\n" + item["example_structure"])
@@ -1559,6 +1897,7 @@ class FullExplorerWindow(Gtk.Window):
             self.doc_view.get_buffer().set_text("\n\n".join(doc_parts))
         finally:
             self._updating_ui = False
+        self._update_command_breakdown()
 
     def _on_pin_toggled(self, btn: Gtk.ToggleButton) -> None:
         if self._updating_ui or not self.selected_command:
@@ -1608,36 +1947,55 @@ class FullExplorerWindow(Gtk.Window):
         prefix = "[!] " if is_risky else "✓ "
         self.status_label.set_text(f"{prefix}Copied to clipboard: {text_to_use}")
 
-    def _use_command_item(self, item: Dict[str, Any]) -> None:
-        text_to_use = (
-            item.get("custom_template")
-            or item.get("example_structure")
-            or item["name"]
+    def _use_text(
+        self,
+        template: str,
+        scope: str = "user",
+        flagged: bool = False,
+        force_preview: bool = False,
+    ) -> None:
+        chosen = choose_command_text(
+            self, template, scope=scope, flagged=flagged, force_preview=force_preview
         )
-        is_risky = bool(item.get("is_destructive")) or is_destructive_command(text_to_use)
-        warn_parts = []
-        if item.get("scope") == "sudo":
-            warn_parts.append("Requires sudo privileges")
-        if is_risky:
-            warn_parts.append("Potentially destructive command — double-check paths and flags")
-        warning_text = " • ".join(warn_parts) if warn_parts else None
+        if chosen is None:
+            return
+        if chosen.is_original:
+            record_safe_usage(chosen.text, self.db)
+        self._dispatch_command_text(chosen.text, chosen.is_risky)
 
-        if PLACEHOLDER_RE.search(text_to_use):
-            dlg = PlaceholderDialog(self, text_to_use, warning_text=warning_text)
-            resp = dlg.run()
-            if resp != Gtk.ResponseType.OK:
-                dlg.destroy()
-                return
-            text_to_use = dlg.build_command()
-            dlg.destroy()
-
-        record_safe_usage(text_to_use, self.db)
-        self._dispatch_command_text(text_to_use, is_risky)
+    def _use_command_item(self, item: Dict[str, Any], force_preview: bool = False) -> None:
+        self._use_text(
+            command_text_for(item, self.config["beginner_mode"]),
+            scope=item.get("scope", "user"),
+            flagged=is_flagged_alias(item),
+            force_preview=force_preview,
+        )
 
     def _on_copy_selected(self, _btn: Gtk.Button) -> None:
-        if not self.selected_command:
+        if self.selected_command:
+            self._use_command_item(self.selected_command)
+
+    def _on_preview_selected(self, _btn: Gtk.Button) -> None:
+        if self.selected_command:
+            self._use_command_item(self.selected_command, force_preview=True)
+
+    def _update_command_breakdown(self) -> None:
+        """Explain the selected command, following edits to its template."""
+        item = self.selected_command
+        if self._updating_ui or not item:
             return
-        self._use_command_item(self.selected_command)
+        copied = self.template_entry.get_text().strip() or command_text_for(
+            {**item, "custom_template": None}, self.config["beginner_mode"]
+        )
+        # A bare name teaches nothing, so explain a typical use instead.
+        text = copied
+        if copied == item["name"]:
+            text = get_example_command(item["name"]) or copied
+        heading = "Example" if text != copied else "Command"
+        self.example_label.set_markup(f"{heading}: <tt>{GLib.markup_escape_text(text)}</tt>")
+        self.cmd_breakdown.set_command(
+            text, scope=item.get("scope", "user"), flagged=is_flagged_alias(item)
+        )
 
     # ---- Recipes Management ----
 
@@ -1732,36 +2090,27 @@ class FullExplorerWindow(Gtk.Window):
         self.status_label.set_text(f"Deleted recipe: {title}")
         self.reload_recipes()
 
-    def _on_use_recipe(self, _btn: Gtk.Button) -> None:
+    def _update_recipe_breakdown(self) -> None:
+        self.recipe_breakdown.set_command(
+            self.recipe_template_entry.get_text(),
+            scope=self.recipe_scope_combo.get_active_id() or "user",
+        )
+
+    def _use_recipe(self, force_preview: bool = False) -> None:
         template = self.recipe_template_entry.get_text().strip()
         if not template:
             return
         scope = self.recipe_scope_combo.get_active_id() or "user"
-        is_risky = is_destructive_command(template)
-        warn_parts = []
-        if scope == "sudo":
-            warn_parts.append("Requires sudo privileges")
-        if is_risky:
-            warn_parts.append("Potentially destructive command — double-check paths and flags")
-        warning_text = " • ".join(warn_parts) if warn_parts else None
-
-        text_to_use = template
-        if PLACEHOLDER_RE.search(text_to_use):
-            dlg = PlaceholderDialog(self, text_to_use, warning_text=warning_text)
-            resp = dlg.run()
-            if resp != Gtk.ResponseType.OK:
-                dlg.destroy()
-                return
-            text_to_use = dlg.build_command()
-            dlg.destroy()
-
-        if self.selected_recipe:
+        chosen = choose_command_text(self, template, scope=scope, force_preview=force_preview)
+        if chosen is None:
+            return
+        if self.selected_recipe and chosen.is_original:
             self.db.increment_recipe_usage(int(self.selected_recipe["id"]))
-        self._dispatch_command_text(text_to_use, is_risky)
+        self._dispatch_command_text(chosen.text, chosen.is_risky)
 
 
 class CmdDeckApplication(Gtk.Application):
-    """Main GTK Application supporting `--popup`, `--explorer`, `--all-commands`, and `--keep-above`."""
+    """Main GTK Application supporting `--popup`, `--explorer`, `--learn`, `--all-commands`, and `--keep-above`."""
 
     def __init__(self, mode: str = "popup", keep_above: bool = False) -> None:
         super().__init__(
@@ -1780,6 +2129,17 @@ class CmdDeckApplication(Gtk.Application):
             apply_theme(bool(cfg.get("dark_mode", True)))
             self._theme_initialized = True
 
+    def set_beginner_mode(self, enabled: bool) -> None:
+        """Save the Beginner Mode setting and update every open window."""
+        cfg = load_config()
+        if cfg["beginner_mode"] == enabled:
+            return
+        cfg["beginner_mode"] = enabled
+        save_config(cfg)
+        for win in self.get_windows():
+            if isinstance(win, (QuickPopupWindow, FullExplorerWindow)):
+                win.on_beginner_mode_changed(enabled)
+
     def open_window(self, mode: str = "popup", keep_above: bool = False) -> None:
         self._ensure_theme()
         windows = self.get_windows()
@@ -1793,7 +2153,10 @@ class CmdDeckApplication(Gtk.Application):
                     return
             win: Gtk.Window = QuickPopupWindow(self.db, self, keep_above=keep_above)
         else:
-            page = "all" if mode == "all" else "catalog"
+            if mode == "explorer":
+                page = "learn" if load_config()["beginner_mode"] else "catalog"
+            else:
+                page = mode  # "learn" or "all"
             for w in windows:
                 if isinstance(w, FullExplorerWindow):
                     w.set_keep_above_mode(keep_above)
@@ -1840,6 +2203,8 @@ class CmdDeckApplication(Gtk.Application):
 
         if "--all-commands" in args:
             mode = "all"
+        elif "--learn" in args:
+            mode = "learn"
         elif "--explorer" in args:
             mode = "explorer"
         elif "--popup" in args:

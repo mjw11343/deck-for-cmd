@@ -26,6 +26,7 @@ def build_parser() -> argparse.ArgumentParser:
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--popup", action="store_true", help="Open Quick Deck pop-up (default)")
     group.add_argument("--explorer", action="store_true", help="Open Search & Recipes Explorer window")
+    group.add_argument("--learn", action="store_true", help="Open the beginner 'I want to…' page")
     group.add_argument("--all-commands", action="store_true", help="Open All Commands directory view")
     group.add_argument("--index", action="store_true", help="Refresh system command index")
     group.add_argument("--search", metavar="QUERY", help="Search commands in terminal")
@@ -152,11 +153,13 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(f"{item['name']:20s} [{item['scope']:7s}] {first_line}")
         return 0
 
-    # Default GUI launch (--popup, --explorer, or --all-commands)
+    # Default GUI launch (--popup, --learn, --explorer, or --all-commands)
     from .ui_app import launch_ui
 
     if args.all_commands:
         mode = "all"
+    elif args.learn:
+        mode = "learn"
     elif args.explorer:
         mode = "explorer"
     else:

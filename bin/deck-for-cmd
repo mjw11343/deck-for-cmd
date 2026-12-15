@@ -1,0 +1,11 @@
+#!/usr/bin/env python3
+"""Installed CLI & desktop entry wrapper for deck-for-cmd."""
+
+import sys
+
+sys.path.insert(0, "/usr/lib/deck-for-cmd")
+
+from deck_for_cmd.cli import main
+
+if __name__ == "__main__":
+    raise SystemExit(main())

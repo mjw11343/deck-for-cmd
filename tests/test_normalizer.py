@@ -1,11 +1,11 @@
-"""Unit tests for cmddeck structure-only normalizer and SQLite store."""
+"""Unit tests for deck-for-cmd structure-only normalizer and SQLite store."""
 
 import tempfile
 import unittest
 from pathlib import Path
 
-from cmddeck.db import CommandDB
-from cmddeck.normalizer import normalize_command_structure, record_safe_usage
+from deck_for_cmd.db import CommandDB
+from deck_for_cmd.normalizer import normalize_command_structure, record_safe_usage
 
 
 class TestNormalizerAndDB(unittest.TestCase):
@@ -32,7 +32,7 @@ class TestNormalizerAndDB(unittest.TestCase):
 
     def test_db_preserves_user_pins_across_reindex(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            db = CommandDB(Path(tmpdir) / "cmddeck.db")
+            db = CommandDB(Path(tmpdir) / "deck_for_cmd.db")
             db.upsert_commands([{"name": "tar", "scope": "user", "man_summary": "archive utility"}])
             db.set_pinned("tar", True)
             db.update_user_metadata("tar", user_note="Backup helper", custom_template="tar -czvf <out>.tar.gz <dir>")
@@ -47,7 +47,7 @@ class TestNormalizerAndDB(unittest.TestCase):
 
     def test_pause_history_blocks_recording(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            db = CommandDB(Path(tmpdir) / "cmddeck.db")
+            db = CommandDB(Path(tmpdir) / "deck_for_cmd.db")
             db.set_history_paused(True)
             self.assertIsNone(record_safe_usage("ls -la /home/user", db))
             self.assertEqual(db.get_most_used_structures(), [])

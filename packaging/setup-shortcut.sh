@@ -1,34 +1,13 @@
 #!/usr/bin/env bash
-# Helper script to bind `cmddeck --popup` to a global desktop shortcut.
+# Bind `deck-for-cmd --popup` to a global shortcut (default: Super+Shift+D).
+# Usage: setup-shortcut.sh ['<Super><Shift>d']
 set -euo pipefail
 
-BINDING="${1:-<Super><Shift>space}"
-CMD="/usr/bin/cmddeck --popup"
-NAME="cmddeck Quick Deck"
+BINDING="${1:-<Super><Shift>d}"
+CMD="/usr/bin/deck-for-cmd --popup"
 
-echo "Configuring global shortcut (${BINDING}) -> ${CMD}"
-
-if command -v gsettings >/dev/null 2>&1 && [[ "${XDG_CURRENT_DESKTOP:-}" == *GNOME* || "${XDG_CURRENT_DESKTOP:-}" == *Ubuntu* ]]; then
-    SCHEMA="org.gnome.settings-daemon.plugins.media-keys"
-    CUSTOM_PATH="/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/cmddeck/"
-    EXISTING="$(gsettings get "${SCHEMA}" custom-keybindings)"
-    if [[ "${EXISTING}" != *"${CUSTOM_PATH}"* ]]; then
-        if [[ "${EXISTING}" == "@as []" || "${EXISTING}" == "[]" ]]; then
-            NEW_LIST="['${CUSTOM_PATH}']"
-        else
-            NEW_LIST="${EXISTING%]*}, '${CUSTOM_PATH}']"
-        fi
-        gsettings set "${SCHEMA}" custom-keybindings "${NEW_LIST}"
-    fi
-    gsettings set "${SCHEMA}.custom-keybinding:${CUSTOM_PATH}" name "${NAME}"
-    gsettings set "${SCHEMA}.custom-keybinding:${CUSTOM_PATH}" command "${CMD}"
-    gsettings set "${SCHEMA}.custom-keybinding:${CUSTOM_PATH}" binding "${BINDING}"
-    echo "GNOME shortcut configured: ${BINDING}"
-    if command -v gnome-extensions >/dev/null 2>&1; then
-        gnome-extensions enable cmddeck@local >/dev/null 2>&1 && \
-            echo "GNOME top-bar icon enabled (cmddeck@local). Log out/in once if newly installed on Wayland." || true
-    fi
-    exit 0
+if [[ "${XDG_CURRENT_DESKTOP:-}" == *GNOME* || "${XDG_CURRENT_DESKTOP:-}" == *Ubuntu* ]]; then
+    PYTHONPATH=/usr/lib/deck-for-cmd exec python3 -m deck_for_cmd.desktop_setup --shortcut "${BINDING}"
 fi
 
 if command -v xfconf-query >/dev/null 2>&1 && [[ "${XDG_CURRENT_DESKTOP:-}" == *XFCE* ]]; then
@@ -42,10 +21,10 @@ Automatic binding is not available for your current desktop (${XDG_CURRENT_DESKT
 Add the following binding manually in your compositor or desktop settings:
 
   Command: ${CMD}
-  Suggested key: Super+Shift+Space
+  Suggested key: Super+Shift+D
 
 Compositor examples:
-  Sway / i3:   bindsym \$mod+Shift+space exec ${CMD}
-  Hyprland:    bind = SUPER SHIFT, SPACE, exec, ${CMD}
+  Sway / i3:   bindsym \$mod+Shift+d exec ${CMD}
+  Hyprland:    bind = SUPER SHIFT, D, exec, ${CMD}
   KDE Plasma:  System Settings -> Shortcuts -> Custom Shortcuts -> Add Command: ${CMD}
 EOF

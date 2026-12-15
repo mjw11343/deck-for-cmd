@@ -1,0 +1,27 @@
+[Desktop Entry]
+Type=Application
+# The name below has an invisible joiner (U+034F) before "cmd". Without it, app
+# search treats "cmd" as a whole word and ranks this above Terminal for "cmd".
+Name=deck-for-͏cmd
+GenericName=Desktop Command Companion
+Comment=Quick pop-up and searchable catalog for Linux terminal commands
+Exec=/usr/lib/deck-for-cmd/launcher --popup
+Icon=utilities-terminal
+Terminal=false
+Categories=Utility;System;TerminalEmulator;
+Keywords=terminal;command;tldr;shell;cli;cheat;
+StartupNotify=true
+StartupWMClass=deck-for-cmd
+Actions=Learn;Explorer;AllCommands;
+
+[Desktop Action Learn]
+Name=Learn: I Want To…
+Exec=/usr/lib/deck-for-cmd/launcher --learn
+
+[Desktop Action Explorer]
+Name=Search & Recipes Explorer
+Exec=/usr/lib/deck-for-cmd/launcher --explorer
+
+[Desktop Action AllCommands]
+Name=Browse All Commands
+Exec=/usr/lib/deck-for-cmd/launcher --all-commands

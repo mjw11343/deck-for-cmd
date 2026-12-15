@@ -1,0 +1,7 @@
+{
+  "uuid": "deck-for-cmd@local",
+  "name": "deck-for-cmd Top Bar Companion",
+  "description": "Adds a top-right panel icon next to WiFi/Volume to open deck-for-cmd Quick Deck on single click or pin it above other windows on double click.",
+  "shell-version": ["45", "46", "47", "48"],
+  "version": 2
+}
