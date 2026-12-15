@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=cmddeck
+GenericName=Desktop Command Companion
+Comment=Quick pop-up and searchable catalog for Linux terminal commands
+Exec=/usr/bin/cmddeck --popup
+Icon=utilities-terminal
+Terminal=false
+Categories=Utility;System;TerminalEmulator;
+Keywords=terminal;command;tldr;shell;cli;cheat;
+StartupNotify=true
+Actions=Explorer;
+
+[Desktop Action Explorer]
+Name=Open Full Command Explorer
+Exec=/usr/bin/cmddeck --explorer
