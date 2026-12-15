@@ -15,8 +15,10 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "sudo_ttl_seconds": 300,
     "type_to_terminal": False,
     "max_doc_lookups": 350,
-    "popup_width": 580,
-    "popup_height": 520,
+    "popup_width": 620,
+    "popup_height": 540,
+    "dark_mode": True,
+    "keep_above": False,
 }
 
 

@@ -209,5 +209,29 @@ class TestSudoAuth(unittest.TestCase):
             self.assertFalse(is_sudo_active(db))
 
 
+class TestAllCommandsAndCLI(unittest.TestCase):
+    def test_unlimited_search_returns_all_commands(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db = CommandDB(Path(tmpdir) / "cmddeck.db")
+            records = [{"name": f"cmd_{i:04d}", "scope": "user"} for i in range(350)]
+            db.upsert_commands(records)
+            self.assertEqual(db.count_commands(), 350)
+            self.assertEqual(len(db.search_commands(limit=200)), 200)
+            self.assertEqual(len(db.search_commands(limit=None)), 350)
+
+    def test_dark_mode_config_and_cli_flags(self) -> None:
+        from cmddeck.cli import build_parser
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg = load_config(Path(tmpdir) / "config.json")
+            self.assertTrue(cfg["dark_mode"])
+            self.assertFalse(cfg["keep_above"])
+
+        parser = build_parser()
+        args = parser.parse_args(["--all-commands", "--keep-above"])
+        self.assertTrue(args.all_commands)
+        self.assertTrue(args.keep_above)
+
+
 if __name__ == "__main__":
     unittest.main()

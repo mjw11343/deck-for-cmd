@@ -24,6 +24,10 @@ if command -v gsettings >/dev/null 2>&1 && [[ "${XDG_CURRENT_DESKTOP:-}" == *GNO
     gsettings set "${SCHEMA}.custom-keybinding:${CUSTOM_PATH}" command "${CMD}"
     gsettings set "${SCHEMA}.custom-keybinding:${CUSTOM_PATH}" binding "${BINDING}"
     echo "GNOME shortcut configured: ${BINDING}"
+    if command -v gnome-extensions >/dev/null 2>&1; then
+        gnome-extensions enable cmddeck@local >/dev/null 2>&1 && \
+            echo "GNOME top-bar icon enabled (cmddeck@local). Log out/in once if newly installed on Wayland." || true
+    fi
     exit 0
 fi
 

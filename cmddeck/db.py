@@ -192,12 +192,18 @@ class CommandDB:
             ).fetchall()
             return {r["name"]: (r["tldr_summary"], r["man_summary"]) for r in rows}
 
+    def count_commands(self, include_sudo: bool = False) -> int:
+        where = "" if include_sudo else "WHERE scope != 'sudo'"
+        with self._tx() as conn:
+            row = conn.execute(f"SELECT COUNT(*) AS cnt FROM commands {where}").fetchone()
+            return int(row["cnt"]) if row else 0
+
     def search_commands(
         self,
         query: str = "",
         include_sudo: bool = False,
         scope_filter: Optional[str] = None,
-        limit: int = 200,
+        limit: Optional[int] = 200,
     ) -> List[Dict[str, Any]]:
         clauses = []
         params: List[Any] = []
@@ -218,6 +224,7 @@ class CommandDB:
             params.extend([like, like, like, like, like])
 
         where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        limit_sql = "LIMIT ?" if (limit is not None and limit > 0) else ""
         sql = f"""
             SELECT
                 c.name, c.scope, c.binary_path, c.package_name,
@@ -236,9 +243,11 @@ class CommandDB:
                 CASE WHEN c.name = ? THEN 0 WHEN c.name LIKE ? THEN 1 ELSE 2 END,
                 COALESCE(u.use_count, 0) DESC,
                 c.name ASC
-            LIMIT ?
+            {limit_sql}
         """
-        params.extend([q, f"{q}%", limit])
+        params.extend([q, f"{q}%"])
+        if limit is not None and limit > 0:
+            params.append(limit)
         with self._tx() as conn:
             rows = conn.execute(sql, params).fetchall()
             return [dict(r) for r in rows]

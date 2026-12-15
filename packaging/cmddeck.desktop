@@ -9,8 +9,12 @@ Terminal=false
 Categories=Utility;System;TerminalEmulator;
 Keywords=terminal;command;tldr;shell;cli;cheat;
 StartupNotify=true
-Actions=Explorer;
+Actions=Explorer;AllCommands;
 
 [Desktop Action Explorer]
-Name=Open Full Command Explorer
+Name=Search & Recipes Explorer
 Exec=/usr/bin/cmddeck --explorer
+
+[Desktop Action AllCommands]
+Name=Browse All Commands
+Exec=/usr/bin/cmddeck --all-commands

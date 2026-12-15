@@ -1,4 +1,4 @@
-"""GTK 3 Quick Pop-Up & Full Explorer UI for cmddeck."""
+"""Modern GTK 3 Quick Pop-Up, Search Explorer, and All-Commands Directory UI for cmddeck."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import gi
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
-from gi.repository import Gdk, GLib, Gtk  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 from .config import load_config, save_config
 from .db import CommandDB
@@ -32,6 +32,262 @@ PLACEHOLDER_RE = re.compile(r"<([a-zA-Z0-9_-]+)>")
 APT_STAMP_PATH = Path("/var/lib/cmddeck/last_apt_refresh")
 LOCAL_STAMP_PATH = Path.home() / ".local" / "share" / "cmddeck" / "last_sync"
 
+_CSS_PROVIDER: Optional[Gtk.CssProvider] = None
+
+
+DARK_CSS = """
+window, dialog, .cmddeck-root {
+    background-color: #0f172a;
+    color: #e2e8f0;
+}
+headerbar {
+    background: linear-gradient(to bottom, #1e293b, #172033);
+    border-bottom: 1px solid #334155;
+    color: #f8fafc;
+    padding: 4px 8px;
+}
+headerbar .title {
+    font-weight: 700;
+    color: #f8fafc;
+}
+headerbar .subtitle {
+    color: #94a3b8;
+    font-size: 0.85em;
+}
+entry, searchentry {
+    background-color: #1e293b;
+    color: #f1f5f9;
+    border: 1px solid #334155;
+    border-radius: 8px;
+    padding: 6px 10px;
+}
+entry:focus, searchentry:focus {
+    border-color: #38bdf8;
+    box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35);
+}
+button {
+    background-color: #1e293b;
+    background-image: none;
+    color: #e2e8f0;
+    border: 1px solid #334155;
+    border-radius: 8px;
+    padding: 5px 11px;
+}
+button:hover {
+    background-color: #293548;
+    border-color: #475569;
+}
+button:checked, button.suggested-action, button.accent-btn {
+    background-color: #2563eb;
+    border-color: #3b82f6;
+    color: #ffffff;
+}
+button.suggested-action:hover, button.accent-btn:hover {
+    background-color: #1d4ed8;
+}
+button.warning-btn {
+    background-color: #451a03;
+    border-color: #d97706;
+    color: #fbbf24;
+}
+button.danger-btn {
+    background-color: #450a0a;
+    border-color: #dc2626;
+    color: #fca5a5;
+}
+scrolledwindow {
+    border: 1px solid #263244;
+    border-radius: 10px;
+    background-color: #131c2e;
+}
+list, treeview {
+    background-color: #131c2e;
+    color: #e2e8f0;
+}
+list row {
+    border-radius: 8px;
+    margin: 2px 6px;
+    padding: 4px 6px;
+}
+list row:hover {
+    background-color: #1e293b;
+}
+list row:selected {
+    background-color: #1e3a5f;
+    color: #ffffff;
+}
+treeview.view:selected {
+    background-color: #1e3a5f;
+    color: #ffffff;
+}
+treeview.view header button {
+    background-color: #182235;
+    border-radius: 0;
+    border: none;
+    border-bottom: 1px solid #334155;
+    color: #94a3b8;
+    font-weight: 600;
+}
+textview, textview text {
+    background-color: #0b1220;
+    color: #cbd5e1;
+    font-family: monospace;
+}
+.card-box {
+    background-color: #162033;
+    border: 1px solid #293548;
+    border-radius: 10px;
+    padding: 10px;
+}
+.cmd-mono {
+    font-family: monospace;
+    color: #7dd3fc;
+}
+.muted-label {
+    color: #94a3b8;
+}
+.status-ok {
+    color: #4ade80;
+    font-weight: 600;
+}
+.status-warn {
+    color: #fbbf24;
+    font-weight: 600;
+}
+.section-header {
+    color: #38bdf8;
+    font-weight: 700;
+    font-size: 0.9em;
+}
+"""
+
+
+LIGHT_CSS = """
+window, dialog, .cmddeck-root {
+    background-color: #f8fafc;
+    color: #0f172a;
+}
+headerbar {
+    background: linear-gradient(to bottom, #ffffff, #f1f5f9);
+    border-bottom: 1px solid #cbd5e1;
+    color: #0f172a;
+    padding: 4px 8px;
+}
+headerbar .subtitle {
+    color: #64748b;
+    font-size: 0.85em;
+}
+entry, searchentry {
+    background-color: #ffffff;
+    color: #0f172a;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    padding: 6px 10px;
+}
+entry:focus, searchentry:focus {
+    border-color: #2563eb;
+}
+button {
+    background-color: #ffffff;
+    background-image: none;
+    color: #0f172a;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    padding: 5px 11px;
+}
+button:hover {
+    background-color: #f1f5f9;
+}
+button:checked, button.suggested-action, button.accent-btn {
+    background-color: #2563eb;
+    border-color: #1d4ed8;
+    color: #ffffff;
+}
+button.warning-btn {
+    background-color: #fef3c7;
+    border-color: #f59e0b;
+    color: #92400e;
+}
+button.danger-btn {
+    background-color: #fee2e2;
+    border-color: #ef4444;
+    color: #991b1b;
+}
+scrolledwindow {
+    border: 1px solid #cbd5e1;
+    border-radius: 10px;
+    background-color: #ffffff;
+}
+list, treeview {
+    background-color: #ffffff;
+    color: #0f172a;
+}
+list row {
+    border-radius: 8px;
+    margin: 2px 6px;
+    padding: 4px 6px;
+}
+list row:hover {
+    background-color: #f1f5f9;
+}
+list row:selected {
+    background-color: #dbeafe;
+    color: #1e3a8a;
+}
+textview, textview text {
+    background-color: #f8fafc;
+    color: #1e293b;
+    font-family: monospace;
+}
+.card-box {
+    background-color: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    padding: 10px;
+}
+.cmd-mono {
+    font-family: monospace;
+    color: #0369a1;
+}
+.muted-label {
+    color: #64748b;
+}
+.status-ok {
+    color: #15803d;
+    font-weight: 600;
+}
+.status-warn {
+    color: #b45309;
+    font-weight: 600;
+}
+.section-header {
+    color: #1d4ed8;
+    font-weight: 700;
+    font-size: 0.9em;
+}
+"""
+
+
+def apply_theme(dark_mode: bool) -> None:
+    """Apply modern Dark or Light CSS theme globally across GTK windows."""
+    global _CSS_PROVIDER
+    settings = Gtk.Settings.get_default()
+    if settings is not None:
+        settings.set_property("gtk-application-prefer-dark-theme", bool(dark_mode))
+
+    screen = Gdk.Screen.get_default()
+    if screen is None:
+        return
+
+    if _CSS_PROVIDER is None:
+        _CSS_PROVIDER = Gtk.CssProvider()
+        Gtk.StyleContext.add_provider_for_screen(
+            screen, _CSS_PROVIDER, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+        )
+
+    css = DARK_CSS if dark_mode else LIGHT_CSS
+    _CSS_PROVIDER.load_from_data(css.encode("utf-8"))
+
 
 def copy_to_clipboard(text: str) -> None:
     """Copy text to desktop clipboard and persist via Wayland/X11 helper when available."""
@@ -41,7 +297,6 @@ def copy_to_clipboard(text: str) -> None:
         clipboard.set_text(text, -1)
         clipboard.store()
 
-    # Persist clipboard beyond window close on Wayland / minimal X11 sessions
     if os.environ.get("WAYLAND_DISPLAY") and shutil.which("wl-copy"):
         try:
             subprocess.run(
@@ -156,31 +411,32 @@ class PlaceholderDialog(Gtk.Dialog):
         template: str,
         warning_text: Optional[str] = None,
     ) -> None:
-        super().__init__(title="Fill Command Placeholders", transient_for=parent, flags=0)
+        super().__init__(title="Fill Command Arguments", transient_for=parent, flags=0)
         self.add_buttons(
-            Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL, "Use Command", Gtk.ResponseType.OK
+            "Cancel", Gtk.ResponseType.CANCEL, "Use Command", Gtk.ResponseType.OK
         )
-        self.set_default_size(460, 220)
+        self.set_default_size(480, 230)
         self.template = template
         self.entries: Dict[str, Gtk.Entry] = {}
 
         box = self.get_content_area()
-        box.set_spacing(8)
-        box.set_margin_top(12)
-        box.set_margin_bottom(12)
-        box.set_margin_start(12)
-        box.set_margin_end(12)
+        box.set_spacing(10)
+        box.set_margin_top(14)
+        box.set_margin_bottom(14)
+        box.set_margin_start(14)
+        box.set_margin_end(14)
 
         if warning_text:
             warn_lbl = Gtk.Label()
             warn_lbl.set_markup(
-                f"<span foreground='#dc2626'><b>Warning:</b> {GLib.markup_escape_text(warning_text)}</span>"
+                f"<span foreground='#f87171'><b>Heads up:</b> {GLib.markup_escape_text(warning_text)}</span>"
             )
             warn_lbl.set_xalign(0)
             warn_lbl.set_line_wrap(True)
             box.add(warn_lbl)
 
-        preview = Gtk.Label(label=f"Template: {template}")
+        preview = Gtk.Label()
+        preview.set_markup(f"<tt>{GLib.markup_escape_text(template)}</tt>")
         preview.set_xalign(0)
         preview.set_line_wrap(True)
         box.add(preview)
@@ -191,11 +447,12 @@ class PlaceholderDialog(Gtk.Dialog):
             if key not in seen:
                 seen.append(key)
 
-        grid = Gtk.Grid(column_spacing=10, row_spacing=8)
+        grid = Gtk.Grid(column_spacing=12, row_spacing=8)
         for row_idx, key in enumerate(seen):
-            lbl = Gtk.Label(label=f"<{key}>:")
+            lbl = Gtk.Label(label=f"{key.replace('_', ' ')}:")
             lbl.set_xalign(1)
             entry = Gtk.Entry()
+            entry.set_placeholder_text(f"<{key}>")
             entry.set_hexpand(True)
             entry.set_activates_default(True)
             grid.attach(lbl, 0, row_idx, 1, 1)
@@ -221,16 +478,16 @@ class PasswordPromptDialog(Gtk.Dialog):
     def __init__(self, parent: Gtk.Window, message: str) -> None:
         super().__init__(title="Unlock sudo Mode", transient_for=parent, flags=0)
         self.add_buttons(
-            Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL, "Unlock (5 min)", Gtk.ResponseType.OK
+            "Cancel", Gtk.ResponseType.CANCEL, "Unlock (5 min)", Gtk.ResponseType.OK
         )
-        self.set_default_size(360, 140)
+        self.set_default_size(380, 150)
 
         box = self.get_content_area()
-        box.set_spacing(8)
-        box.set_margin_top(12)
-        box.set_margin_bottom(12)
-        box.set_margin_start(12)
-        box.set_margin_end(12)
+        box.set_spacing(10)
+        box.set_margin_top(14)
+        box.set_margin_bottom(14)
+        box.set_margin_start(14)
+        box.set_margin_end(14)
 
         lbl = Gtk.Label(label=message)
         lbl.set_xalign(0)
@@ -252,48 +509,72 @@ class PasswordPromptDialog(Gtk.Dialog):
 
 
 class QuickPopupWindow(Gtk.Window):
-    """Fast keyboard-triggered pop-up for pinned, frequent, and recipe commands."""
+    """Level 1: Fast pop-up for saved recipes, pinned commands, and frequent structures.
 
-    def __init__(self, db: CommandDB, app: Gtk.Application) -> None:
-        super().__init__(application=app, title="cmddeck — Quick Deck")
+    Stays open between uses so multiple commands can be copied without reopening.
+    """
+
+    def __init__(
+        self,
+        db: CommandDB,
+        app: "CmdDeckApplication",
+        keep_above: bool = False,
+    ) -> None:
+        super().__init__(application=app, title="cmddeck")
         self.db = db
         self.app_ref = app
         self.config = load_config()
+        self._keep_above = bool(keep_above or self.config.get("keep_above", False))
+
         self.set_default_size(
-            int(self.config.get("popup_width", 580)),
-            int(self.config.get("popup_height", 520)),
+            int(self.config.get("popup_width", 620)),
+            int(self.config.get("popup_height", 540)),
         )
         self.set_position(Gtk.WindowPosition.CENTER)
-        self.set_type_hint(Gdk.WindowTypeHint.DIALOG)
+        self.get_style_context().add_class("cmddeck-root")
 
-        self.connect("key-press-event", self._on_key_press)
+        self.header = Gtk.HeaderBar()
+        self.header.set_show_close_button(True)
+        self.header.set_title("cmddeck")
+        self.set_titlebar(self.header)
 
-        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        root.set_margin_top(10)
-        root.set_margin_bottom(10)
-        root.set_margin_start(12)
-        root.set_margin_end(12)
-        self.add(root)
+        # Left HeaderBar: Pin Above + Theme toggle
+        self.pin_above_btn = Gtk.ToggleButton(label="Pin Above")
+        self.pin_above_btn.set_tooltip_text("Keep window pinned above other windows (double-click tray icon)")
+        self.pin_above_btn.set_active(self._keep_above)
+        self.pin_above_btn.connect("toggled", self._on_toggle_keep_above)
+        self.header.pack_start(self.pin_above_btn)
 
-        # Top control bar
-        top_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        self.search_entry = Gtk.SearchEntry()
-        self.search_entry.set_placeholder_text("Filter pinned, frequent, or recipes… (Enter to select)")
-        self.search_entry.set_hexpand(True)
-        self.search_entry.connect("search-changed", lambda _: self.refresh())
-        self.search_entry.connect("activate", self._on_search_activate)
-        self.search_entry.connect("key-press-event", self._on_search_key_press)
-        top_bar.pack_start(self.search_entry, True, True, 0)
+        self.theme_btn = Gtk.Button()
+        self.theme_btn.connect("clicked", self._on_toggle_theme)
+        self.header.pack_start(self.theme_btn)
+
+        # Right HeaderBar: Explorer (Search) + sudo
+        explorer_btn = Gtk.Button(label="Search & Explorer →")
+        explorer_btn.get_style_context().add_class("accent-btn")
+        explorer_btn.connect("clicked", self._on_open_explorer)
+        self.header.pack_end(explorer_btn)
 
         self.sudo_btn = Gtk.Button()
         self.sudo_btn.connect("clicked", self._on_toggle_sudo)
-        top_bar.pack_start(self.sudo_btn, False, False, 0)
+        self.header.pack_end(self.sudo_btn)
 
-        explorer_btn = Gtk.Button(label="Full Explorer")
-        explorer_btn.connect("clicked", self._on_open_explorer)
-        top_bar.pack_start(explorer_btn, False, False, 0)
+        self.connect("key-press-event", self._on_key_press)
 
-        root.pack_start(top_bar, False, False, 0)
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        root.set_margin_top(12)
+        root.set_margin_bottom(12)
+        root.set_margin_start(14)
+        root.set_margin_end(14)
+        self.add(root)
+
+        # Search input
+        self.search_entry = Gtk.SearchEntry()
+        self.search_entry.set_placeholder_text("Filter saved commands & recipes… (Enter to use, stays open)")
+        self.search_entry.connect("search-changed", lambda _: self.refresh())
+        self.search_entry.connect("activate", self._on_search_activate)
+        self.search_entry.connect("key-press-event", self._on_search_key_press)
+        root.pack_start(self.search_entry, False, False, 0)
 
         # Scrollable list
         scrolled = Gtk.ScrolledWindow()
@@ -305,11 +586,12 @@ class QuickPopupWindow(Gtk.Window):
         root.pack_start(scrolled, True, True, 0)
 
         # Footer status + toggles
-        footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self.status_label = Gtk.Label(label="Select a command to copy (Esc to close)")
+        footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        self.status_label = Gtk.Label(label="Click or press Enter to copy a command • Stays open between uses")
         self.status_label.set_xalign(0)
         self.status_label.set_hexpand(True)
-        self.status_label.set_ellipsize(3)
+        self.status_label.set_ellipsize(Pango.EllipsizeMode.END)
+        self.status_label.get_style_context().add_class("muted-label")
         footer.pack_start(self.status_label, True, True, 0)
 
         self.type_check = Gtk.CheckButton(label="Type to terminal")
@@ -324,8 +606,39 @@ class QuickPopupWindow(Gtk.Window):
 
         root.pack_start(footer, False, False, 0)
 
+        self._apply_keep_above_state()
+        self._update_theme_button()
         self.refresh()
         GLib.timeout_add_seconds(5, self._tick_sudo_badge)
+
+    def set_keep_above_mode(self, enabled: bool) -> None:
+        self._keep_above = enabled
+        self.pin_above_btn.set_active(enabled)
+        self._apply_keep_above_state()
+
+    def _apply_keep_above_state(self) -> None:
+        self.set_keep_above(self._keep_above)
+        if self._keep_above:
+            self.header.set_subtitle("Pinned above other windows • Saved Deck")
+            self.pin_above_btn.set_label("Pinned Above")
+        else:
+            self.header.set_subtitle("Saved Commands & Recipes")
+            self.pin_above_btn.set_label("Pin Above")
+
+    def _on_toggle_keep_above(self, btn: Gtk.ToggleButton) -> None:
+        self._keep_above = btn.get_active()
+        self._apply_keep_above_state()
+
+    def _update_theme_button(self) -> None:
+        dark = bool(self.config.get("dark_mode", True))
+        self.theme_btn.set_label("☀ Light" if dark else "☾ Dark")
+
+    def _on_toggle_theme(self, _btn: Gtk.Button) -> None:
+        dark = not bool(self.config.get("dark_mode", True))
+        self.config["dark_mode"] = dark
+        save_config(self.config)
+        apply_theme(dark)
+        self._update_theme_button()
 
     def _on_key_press(self, _widget: Gtk.Widget, event: Gdk.EventKey) -> bool:
         if event.keyval == Gdk.KEY_Escape:
@@ -361,12 +674,15 @@ class QuickPopupWindow(Gtk.Window):
         return True
 
     def _update_sudo_button(self) -> None:
+        ctx = self.sudo_btn.get_style_context()
         if is_sudo_active(self.db):
             rem = remaining_sudo_seconds(self.db)
             mins, secs = divmod(rem, 60)
             self.sudo_btn.set_label(f"Lock sudo ({mins}:{secs:02d})")
+            ctx.add_class("warning-btn")
         else:
             self.sudo_btn.set_label("Unlock sudo")
+            ctx.remove_class("warning-btn")
 
     def _prompt_password(self, message: str) -> Optional[str]:
         dlg = PasswordPromptDialog(self, message)
@@ -382,7 +698,7 @@ class QuickPopupWindow(Gtk.Window):
         else:
             ok = unlock_sudo_mode(self.db, password_prompt_fn=self._prompt_password)
             self.status_label.set_text(
-                "sudo mode unlocked." if ok else "sudo unlock cancelled or failed."
+                "sudo mode unlocked for 5 minutes." if ok else "sudo unlock cancelled or failed."
             )
         self.refresh()
 
@@ -402,8 +718,7 @@ class QuickPopupWindow(Gtk.Window):
         )
 
     def _on_open_explorer(self, _btn: Gtk.Button) -> None:
-        win = FullExplorerWindow(self.db, self.app_ref)
-        win.show_all()
+        self.app_ref.open_window("explorer", keep_above=self._keep_above)
         self.close()
 
     def _add_section_header(self, title: str) -> None:
@@ -415,6 +730,7 @@ class QuickPopupWindow(Gtk.Window):
         lbl.set_xalign(0)
         lbl.set_margin_top(6)
         lbl.set_margin_bottom(2)
+        lbl.get_style_context().add_class("section-header")
         row.add(lbl)
         self.listbox.add(row)
 
@@ -423,11 +739,14 @@ class QuickPopupWindow(Gtk.Window):
         row.item_data = item  # type: ignore[attr-defined]
         row.item_kind = kind  # type: ignore[attr-defined]
 
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        box.set_margin_top(4)
-        box.set_margin_bottom(4)
-        box.set_margin_start(6)
-        box.set_margin_end(6)
+        outer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        outer.set_margin_top(4)
+        outer.set_margin_bottom(4)
+        outer.set_margin_start(6)
+        outer.set_margin_end(6)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        box.set_hexpand(True)
 
         top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         if kind == "recipe":
@@ -449,22 +768,30 @@ class QuickPopupWindow(Gtk.Window):
         scope = item.get("scope", "user")
         if scope == "sudo":
             badge = Gtk.Label()
-            badge.set_markup("<span foreground='#d97706'>[sudo]</span>")
+            badge.set_markup("<span foreground='#fbbf24'><b>[sudo]</b></span>")
             top.pack_start(badge, False, False, 0)
 
         if item.get("is_destructive") or is_destructive_command(cmd_text):
             warn = Gtk.Label()
-            warn.set_markup("<span foreground='#dc2626'>[!]</span>")
+            warn.set_markup("<span foreground='#f87171'><b>[caution]</b></span>")
             top.pack_start(warn, False, False, 0)
 
         box.pack_start(top, False, False, 0)
 
         sub = Gtk.Label(label=cmd_text)
         sub.set_xalign(0)
-        sub.set_ellipsize(3)  # PANGO_ELLIPSIZE_END
+        sub.set_ellipsize(Pango.EllipsizeMode.END)
+        sub.get_style_context().add_class("cmd-mono")
         box.pack_start(sub, False, False, 0)
 
-        row.add(box)
+        outer.pack_start(box, True, True, 0)
+
+        use_btn = Gtk.Button(label="Use")
+        use_btn.set_valign(Gtk.Align.CENTER)
+        use_btn.connect("clicked", lambda _b, r=row: self._activate_row_item(r))
+        outer.pack_end(use_btn, False, False, 0)
+
+        row.add(outer)
         self.listbox.add(row)
 
     def refresh(self) -> None:
@@ -503,16 +830,19 @@ class QuickPopupWindow(Gtk.Window):
                 self._add_item_row(item, "recipe")
 
         if top_used:
-            self._add_section_header("Frequently Used Structures")
+            self._add_section_header("Frequently Used")
             for item in top_used:
                 self._add_item_row(item, "command")
 
         if not (pinned or recipes or top_used):
-            self._add_section_header("No matches yet — open Full Explorer to browse & pin commands")
+            self._add_section_header("No matches yet — click Search & Explorer to browse & pin commands")
 
         self.listbox.show_all()
 
     def _on_row_activated(self, _listbox: Gtk.ListBox, row: Gtk.ListBoxRow) -> None:
+        self._activate_row_item(row)
+
+    def _activate_row_item(self, row: Gtk.ListBoxRow) -> None:
         item = getattr(row, "item_data", None)
         kind = getattr(row, "item_kind", None)
         if not item:
@@ -533,8 +863,8 @@ class QuickPopupWindow(Gtk.Window):
         if is_sudo:
             warn_parts.append("Requires sudo privileges")
         if is_risky:
-            warn_parts.append("Potentially destructive command")
-        warning_text = " — ".join(warn_parts) if warn_parts else None
+            warn_parts.append("Potentially destructive command — double-check paths and flags")
+        warning_text = " • ".join(warn_parts) if warn_parts else None
 
         if PLACEHOLDER_RE.search(text_to_use):
             dlg = PlaceholderDialog(self, text_to_use, warning_text=warning_text)
@@ -555,82 +885,116 @@ class QuickPopupWindow(Gtk.Window):
             self.hide()
 
             def _do_type() -> bool:
-                optional_type_into_active_terminal(text_to_use)
-                self.close()
+                typed = optional_type_into_active_terminal(text_to_use)
+                self.present()
+                self._apply_keep_above_state()
+                if typed:
+                    self.status_label.set_text(f"✓ Copied & typed: {text_to_use}")
+                else:
+                    self.status_label.set_text(
+                        f"✓ Copied: {text_to_use} (install wtype/xdotool to auto-type)"
+                    )
                 return False
 
             GLib.timeout_add(160, _do_type)
             return
 
-        prefix = "[!] " if is_risky else ""
-        self.status_label.set_text(f"{prefix}Copied: {text_to_use}")
-        GLib.timeout_add(350, self.close)
+        # Stay open between uses so the user can copy multiple commands seamlessly
+        prefix = "[!] " if is_risky else "✓ "
+        self.status_label.set_text(f"{prefix}Copied to clipboard: {text_to_use}")
 
 
 class FullExplorerWindow(Gtk.Window):
-    """Full searchable catalog with tldr/man docs, pins, notes, templates, recipes, and sudo toggle."""
+    """Level 2 (Search & Recipes) + Level 3 (All Commands Directory) window."""
 
-    def __init__(self, db: CommandDB, app: Gtk.Application) -> None:
-        super().__init__(application=app, title="cmddeck — Command Catalog & Explorer")
+    def __init__(
+        self,
+        db: CommandDB,
+        app: "CmdDeckApplication",
+        initial_page: str = "catalog",
+        keep_above: bool = False,
+    ) -> None:
+        super().__init__(application=app, title="cmddeck — Explorer")
         self.db = db
         self.app_ref = app
         self.config = load_config()
+        self._keep_above = bool(keep_above)
         self.selected_command: Optional[Dict[str, Any]] = None
         self.selected_recipe: Optional[Dict[str, Any]] = None
-        self.set_default_size(980, 640)
+        self._all_commands_cache: List[Dict[str, Any]] = []
+
+        self.set_default_size(1040, 680)
         self.set_position(Gtk.WindowPosition.CENTER)
+        self.get_style_context().add_class("cmddeck-root")
 
-        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        outer.set_margin_top(10)
-        outer.set_margin_bottom(10)
-        outer.set_margin_start(12)
-        outer.set_margin_end(12)
-        self.add(outer)
+        # Modern HeaderBar with 3-level navigation
+        self.header = Gtk.HeaderBar()
+        self.header.set_show_close_button(True)
+        self.header.set_title("cmddeck Explorer")
+        self.set_titlebar(self.header)
 
-        # Header controls & Stack switcher
-        header_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self.stack = Gtk.Stack()
-        self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
-        self.stack.set_transition_duration(150)
-
-        switcher = Gtk.StackSwitcher()
-        switcher.set_stack(self.stack)
-        header_bar.pack_start(switcher, False, False, 0)
-
-        spacer = Gtk.Box()
-        spacer.set_hexpand(True)
-        header_bar.pack_start(spacer, True, True, 0)
-
-        quick_btn = Gtk.Button(label="Quick Deck")
+        quick_btn = Gtk.Button(label="← Quick Deck")
         quick_btn.connect("clicked", self._on_open_quick_deck)
-        header_bar.pack_start(quick_btn, False, False, 0)
+        self.header.pack_start(quick_btn)
 
-        self.sudo_btn = Gtk.Button()
-        self.sudo_btn.connect("clicked", self._on_toggle_sudo)
-        header_bar.pack_start(self.sudo_btn, False, False, 0)
+        self.stack = Gtk.Stack()
+        self.stack.set_transition_type(Gtk.StackTransitionType.SLIDE_LEFT_RIGHT)
+        self.stack.set_transition_duration(180)
+
+        self.nav_catalog_btn = Gtk.ToggleButton(label="Search")
+        self.nav_recipes_btn = Gtk.ToggleButton(label="Recipes")
+        self.nav_all_btn = Gtk.ToggleButton(label="All Commands")
+
+        self.nav_catalog_btn.connect("clicked", lambda _: self._switch_page("catalog"))
+        self.nav_recipes_btn.connect("clicked", lambda _: self._switch_page("recipes"))
+        self.nav_all_btn.connect("clicked", lambda _: self._switch_page("all"))
+
+        nav_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        nav_box.pack_start(self.nav_catalog_btn, False, False, 0)
+        nav_box.pack_start(self.nav_recipes_btn, False, False, 0)
+        nav_box.pack_start(self.nav_all_btn, False, False, 0)
+        self.header.set_custom_title(nav_box)
+
+        self.pin_above_btn = Gtk.ToggleButton(label="Pin Above")
+        self.pin_above_btn.set_active(self._keep_above)
+        self.pin_above_btn.connect("toggled", self._on_toggle_keep_above)
+        self.header.pack_start(self.pin_above_btn)
+
+        self.theme_btn = Gtk.Button()
+        self.theme_btn.connect("clicked", self._on_toggle_theme)
+        self.header.pack_end(self.theme_btn)
 
         self.reindex_btn = Gtk.Button(label="Re-index")
         self.reindex_btn.connect("clicked", self._on_reindex)
-        header_bar.pack_start(self.reindex_btn, False, False, 0)
+        self.header.pack_end(self.reindex_btn)
 
-        outer.pack_start(header_bar, False, False, 0)
+        self.sudo_btn = Gtk.Button()
+        self.sudo_btn.connect("clicked", self._on_toggle_sudo)
+        self.header.pack_end(self.sudo_btn)
 
-        # Page 1: Command Catalog
-        catalog_page = self._build_catalog_page()
-        self.stack.add_titled(catalog_page, "catalog", "Command Catalog")
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        outer.set_margin_top(12)
+        outer.set_margin_bottom(12)
+        outer.set_margin_start(14)
+        outer.set_margin_end(14)
+        self.add(outer)
 
-        # Page 2: Recipes Manager
-        recipes_page = self._build_recipes_page()
-        self.stack.add_titled(recipes_page, "recipes", "Saved Recipes")
+        # Level 2A: Search & Details
+        self.stack.add_named(self._build_catalog_page(), "catalog")
+        # Level 2B: Recipes Manager
+        self.stack.add_named(self._build_recipes_page(), "recipes")
+        # Level 3: Full All-Commands Directory
+        self.stack.add_named(self._build_all_commands_page(), "all")
 
         outer.pack_start(self.stack, True, True, 0)
 
         # Shared Footer
-        footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self.status_label = Gtk.Label(label="")
+        footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        self.status_label = Gtk.Label(label="Ready — stays open between command uses")
         self.status_label.set_xalign(0)
         self.status_label.set_hexpand(True)
-        self.status_label.set_ellipsize(3)
+        self.status_label.set_ellipsize(Pango.EllipsizeMode.END)
+        self.status_label.get_style_context().add_class("muted-label")
         footer.pack_start(self.status_label, True, True, 0)
 
         self.type_check = Gtk.CheckButton(label="Type to terminal")
@@ -646,12 +1010,53 @@ class FullExplorerWindow(Gtk.Window):
         outer.pack_start(footer, False, False, 0)
 
         self._updating_ui = False
+        self._apply_keep_above_state()
+        self._update_theme_button()
         self.reload_commands()
         self.reload_recipes()
+        self.reload_all_commands()
+        self._switch_page(initial_page)
         GLib.timeout_add_seconds(5, self._tick_sudo_badge)
 
+    def switch_page(self, page_name: str) -> None:
+        self._switch_page(page_name)
+
+    def _switch_page(self, page_name: str) -> None:
+        self._updating_nav = True
+        try:
+            self.stack.set_visible_child_name(page_name)
+            self.nav_catalog_btn.set_active(page_name == "catalog")
+            self.nav_recipes_btn.set_active(page_name == "recipes")
+            self.nav_all_btn.set_active(page_name == "all")
+        finally:
+            self._updating_nav = False
+
+    def set_keep_above_mode(self, enabled: bool) -> None:
+        self._keep_above = enabled
+        self.pin_above_btn.set_active(enabled)
+        self._apply_keep_above_state()
+
+    def _apply_keep_above_state(self) -> None:
+        self.set_keep_above(self._keep_above)
+        self.pin_above_btn.set_label("Pinned Above" if self._keep_above else "Pin Above")
+
+    def _on_toggle_keep_above(self, btn: Gtk.ToggleButton) -> None:
+        self._keep_above = btn.get_active()
+        self._apply_keep_above_state()
+
+    def _update_theme_button(self) -> None:
+        dark = bool(self.config.get("dark_mode", True))
+        self.theme_btn.set_label("☀ Light" if dark else "☾ Dark")
+
+    def _on_toggle_theme(self, _btn: Gtk.Button) -> None:
+        dark = not bool(self.config.get("dark_mode", True))
+        self.config["dark_mode"] = dark
+        save_config(self.config)
+        apply_theme(dark)
+        self._update_theme_button()
+
     def _build_catalog_page(self) -> Gtk.Widget:
-        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
 
         toolbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self.search_entry = Gtk.SearchEntry()
@@ -672,6 +1077,12 @@ class FullExplorerWindow(Gtk.Window):
         self.scope_combo.set_active(0)
         self.scope_combo.connect("changed", lambda _: self.reload_commands())
         toolbar.pack_start(self.scope_combo, False, False, 0)
+
+        self.view_all_level_btn = Gtk.Button(label="Browse All Commands →")
+        self.view_all_level_btn.get_style_context().add_class("accent-btn")
+        self.view_all_level_btn.connect("clicked", lambda _: self._switch_page("all"))
+        toolbar.pack_start(self.view_all_level_btn, False, False, 0)
+
         page.pack_start(toolbar, False, False, 0)
 
         paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
@@ -686,6 +1097,7 @@ class FullExplorerWindow(Gtk.Window):
 
         right_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         right_box.set_margin_start(12)
+        right_box.get_style_context().add_class("card-box")
 
         header_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self.detail_title = Gtk.Label()
@@ -697,21 +1109,27 @@ class FullExplorerWindow(Gtk.Window):
         self.pin_toggle.connect("toggled", self._on_pin_toggled)
         header_row.pack_start(self.pin_toggle, False, False, 0)
 
-        copy_btn = Gtk.Button(label="Copy / Use Command")
+        copy_btn = Gtk.Button(label="Copy / Use")
+        copy_btn.get_style_context().add_class("accent-btn")
         copy_btn.connect("clicked", self._on_copy_selected)
         header_row.pack_start(copy_btn, False, False, 0)
         right_box.pack_start(header_row, False, False, 0)
 
-        self.meta_label = Gtk.Label(label="Select a command from the catalog.")
+        self.meta_label = Gtk.Label(label="Select a command from the list.")
         self.meta_label.set_xalign(0)
         self.meta_label.set_line_wrap(True)
+        self.meta_label.get_style_context().add_class("muted-label")
         right_box.pack_start(self.meta_label, False, False, 0)
 
         doc_scroll = Gtk.ScrolledWindow()
-        doc_scroll.set_min_content_height(180)
+        doc_scroll.set_min_content_height(190)
         self.doc_view = Gtk.TextView()
         self.doc_view.set_editable(False)
         self.doc_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        self.doc_view.set_left_margin(10)
+        self.doc_view.set_right_margin(10)
+        self.doc_view.set_top_margin(8)
+        self.doc_view.set_bottom_margin(8)
         doc_scroll.add(self.doc_view)
         right_box.pack_start(doc_scroll, True, True, 0)
 
@@ -743,7 +1161,7 @@ class FullExplorerWindow(Gtk.Window):
         paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
         paned.set_position(340)
 
-        left_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        left_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         self.recipe_search_entry = Gtk.SearchEntry()
         self.recipe_search_entry.set_placeholder_text("Filter saved recipes…")
         self.recipe_search_entry.connect("search-changed", lambda _: self.reload_recipes())
@@ -759,6 +1177,7 @@ class FullExplorerWindow(Gtk.Window):
 
         right_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         right_box.set_margin_start(12)
+        right_box.get_style_context().add_class("card-box")
 
         top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         lbl = Gtk.Label()
@@ -772,6 +1191,7 @@ class FullExplorerWindow(Gtk.Window):
         top_row.pack_start(new_btn, False, False, 0)
 
         use_btn = Gtk.Button(label="Copy / Use Recipe")
+        use_btn.get_style_context().add_class("accent-btn")
         use_btn.connect("clicked", self._on_use_recipe)
         top_row.pack_start(use_btn, False, False, 0)
         right_box.pack_start(top_row, False, False, 0)
@@ -802,16 +1222,193 @@ class FullExplorerWindow(Gtk.Window):
 
         btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         save_btn = Gtk.Button(label="Save Recipe")
+        save_btn.get_style_context().add_class("accent-btn")
         save_btn.connect("clicked", self._on_save_recipe)
         btn_row.pack_start(save_btn, False, False, 0)
 
         self.delete_recipe_btn = Gtk.Button(label="Delete Recipe")
+        self.delete_recipe_btn.get_style_context().add_class("danger-btn")
         self.delete_recipe_btn.connect("clicked", self._on_delete_recipe)
         btn_row.pack_start(self.delete_recipe_btn, False, False, 0)
         right_box.pack_start(btn_row, False, False, 0)
 
         paned.pack2(right_box, resize=True, shrink=False)
         return paned
+
+    def _build_all_commands_page(self) -> Gtk.Widget:
+        """Level 3: Complete table of every discovered command on the system."""
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+
+        top_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        back_btn = Gtk.Button(label="← Back to Search")
+        back_btn.connect("clicked", lambda _: self._switch_page("catalog"))
+        top_bar.pack_start(back_btn, False, False, 0)
+
+        self.all_filter_entry = Gtk.SearchEntry()
+        self.all_filter_entry.set_placeholder_text("Filter full directory by command, package, or description…")
+        self.all_filter_entry.set_hexpand(True)
+        self.all_filter_entry.connect("search-changed", lambda _: self._refilter_all_commands())
+        top_bar.pack_start(self.all_filter_entry, True, True, 0)
+
+        self.all_scope_combo = Gtk.ComboBoxText()
+        for fid, label in [
+            ("all", "All Scopes"),
+            ("user", "User ($PATH)"),
+            ("sudo", "sudo (/sbin)"),
+            ("builtin", "Built-ins"),
+            ("alias", "Aliases"),
+            ("pinned", "Pinned Only"),
+            ("destructive", "Caution Only"),
+        ]:
+            self.all_scope_combo.append(fid, label)
+        self.all_scope_combo.set_active(0)
+        self.all_scope_combo.connect("changed", lambda _: self._refilter_all_commands())
+        top_bar.pack_start(self.all_scope_combo, False, False, 0)
+
+        self.all_count_label = Gtk.Label(label="0 commands")
+        self.all_count_label.get_style_context().add_class("muted-label")
+        top_bar.pack_end(self.all_count_label, False, False, 0)
+        page.pack_start(top_bar, False, False, 0)
+
+        # Columns: name, scope, package, summary, pinned_str, uses, search_blob
+        self.all_store = Gtk.ListStore(str, str, str, str, str, int, str)
+        self.all_filter_model = self.all_store.filter_new()
+        self.all_filter_model.set_visible_func(self._all_row_visible)
+
+        self.all_tree = Gtk.TreeView(model=self.all_filter_model)
+        self.all_tree.set_headers_clickable(True)
+        self.all_tree.connect("row-activated", self._on_all_row_activated)
+
+        columns_spec = [
+            ("Command", 0, 170, False),
+            ("Scope", 1, 90, False),
+            ("Package", 2, 160, False),
+            ("Summary", 3, 420, True),
+            ("Pinned", 4, 70, False),
+            ("Uses", 5, 65, False),
+        ]
+        for title, col_idx, min_w, expand in columns_spec:
+            renderer = Gtk.CellRendererText()
+            if col_idx == 3:
+                renderer.set_property("ellipsize", Pango.EllipsizeMode.END)
+            col = Gtk.TreeViewColumn(title, renderer, text=col_idx)
+            col.set_sort_column_id(col_idx)
+            col.set_resizable(True)
+            col.set_min_width(min_w)
+            col.set_expand(expand)
+            self.all_tree.append_column(col)
+
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        scroll.add(self.all_tree)
+        page.pack_start(scroll, True, True, 0)
+
+        action_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        inspect_btn = Gtk.Button(label="Inspect in Search View")
+        inspect_btn.connect("clicked", lambda _: self._inspect_selected_from_all())
+        action_bar.pack_start(inspect_btn, False, False, 0)
+
+        pin_btn = Gtk.Button(label="Toggle Pin")
+        pin_btn.connect("clicked", self._on_toggle_pin_from_all)
+        action_bar.pack_start(pin_btn, False, False, 0)
+
+        copy_btn = Gtk.Button(label="Copy Selected Command")
+        copy_btn.get_style_context().add_class("accent-btn")
+        copy_btn.connect("clicked", self._on_copy_from_all)
+        action_bar.pack_end(copy_btn, False, False, 0)
+
+        page.pack_start(action_bar, False, False, 0)
+        return page
+
+    def _all_row_visible(self, model: Gtk.TreeModel, tree_iter: Gtk.TreeIter, _data: Any) -> bool:
+        scope_filter = self.all_scope_combo.get_active_id() or "all"
+        query = self.all_filter_entry.get_text().strip().lower()
+
+        scope = model[tree_iter][1]
+        pinned_str = model[tree_iter][4]
+        blob = model[tree_iter][6]
+
+        if scope_filter == "pinned":
+            if not pinned_str:
+                return False
+        elif scope_filter == "destructive":
+            if "[!]" not in blob:
+                return False
+        elif scope_filter != "all" and scope != scope_filter:
+            return False
+
+        if query and query not in blob:
+            return False
+        return True
+
+    def _refilter_all_commands(self) -> None:
+        self.all_filter_model.refilter()
+        shown = len(self.all_filter_model)
+        total = len(self.all_store)
+        self.all_count_label.set_text(f"Showing {shown} of {total} commands")
+
+    def reload_all_commands(self) -> None:
+        sudo_active = is_sudo_active(self.db)
+        rows = self.db.search_commands(query="", include_sudo=sudo_active, limit=None)
+        self._all_commands_cache = rows
+        self.all_store.clear()
+
+        for item in rows:
+            summary_raw = item.get("man_summary") or item.get("tldr_summary") or ""
+            first_line = summary_raw.splitlines()[0] if summary_raw else ""
+            pkg = item.get("package_name") or ""
+            pinned_str = "★" if item.get("pinned") else ""
+            warn_tag = "[!]" if item.get("is_destructive") else ""
+            blob = f"{item['name']} {item['scope']} {pkg} {summary_raw} {item.get('user_note', '')} {warn_tag}".lower()
+            self.all_store.append([
+                item["name"],
+                item["scope"],
+                pkg,
+                first_line,
+                pinned_str,
+                int(item.get("use_count", 0)),
+                blob,
+            ])
+
+        self.nav_all_btn.set_label(f"All Commands ({len(rows)})")
+        self.view_all_level_btn.set_label(f"Browse All Commands ({len(rows)}) →")
+        self._refilter_all_commands()
+
+    def _get_selected_all_command_name(self) -> Optional[str]:
+        sel = self.all_tree.get_selection()
+        model, tree_iter = sel.get_selected()
+        if tree_iter is None:
+            return None
+        return model[tree_iter][0]
+
+    def _on_all_row_activated(self, _tree: Gtk.TreeView, _path: Gtk.TreePath, _col: Gtk.TreeViewColumn) -> None:
+        self._inspect_selected_from_all()
+
+    def _inspect_selected_from_all(self) -> None:
+        cmd_name = self._get_selected_all_command_name()
+        if not cmd_name:
+            return
+        self.scope_combo.set_active_id("all")
+        self.search_entry.set_text(cmd_name)
+        self._switch_page("catalog")
+
+    def _on_toggle_pin_from_all(self, _btn: Gtk.Button) -> None:
+        cmd_name = self._get_selected_all_command_name()
+        if not cmd_name:
+            return
+        cmd = self.db.get_command(cmd_name)
+        new_pin = not bool(cmd and cmd.get("pinned"))
+        self.db.set_pinned(cmd_name, new_pin)
+        self.status_label.set_text(f"{'Pinned' if new_pin else 'Unpinned'} {cmd_name}.")
+        self.reload_all_commands()
+        self.reload_commands()
+
+    def _on_copy_from_all(self, _btn: Gtk.Button) -> None:
+        cmd_name = self._get_selected_all_command_name()
+        if not cmd_name:
+            return
+        cmd = self.db.get_command(cmd_name) or {"name": cmd_name, "scope": "user", "is_destructive": 0}
+        self._use_command_item(cmd)
 
     def _tick_sudo_badge(self) -> bool:
         if not self.get_visible():
@@ -820,12 +1417,15 @@ class FullExplorerWindow(Gtk.Window):
         return True
 
     def _update_sudo_button(self) -> None:
+        ctx = self.sudo_btn.get_style_context()
         if is_sudo_active(self.db):
             rem = remaining_sudo_seconds(self.db)
             mins, secs = divmod(rem, 60)
             self.sudo_btn.set_label(f"Lock sudo ({mins}:{secs:02d})")
+            ctx.add_class("warning-btn")
         else:
             self.sudo_btn.set_label("Unlock sudo")
+            ctx.remove_class("warning-btn")
 
     def _prompt_password(self, message: str) -> Optional[str]:
         dlg = PasswordPromptDialog(self, message)
@@ -835,8 +1435,7 @@ class FullExplorerWindow(Gtk.Window):
         return pw
 
     def _on_open_quick_deck(self, _btn: Gtk.Button) -> None:
-        win = QuickPopupWindow(self.db, self.app_ref)
-        win.show_all()
+        self.app_ref.open_window("popup", keep_above=self._keep_above)
         self.close()
 
     def _on_toggle_pause(self, btn: Gtk.CheckButton) -> None:
@@ -861,10 +1460,11 @@ class FullExplorerWindow(Gtk.Window):
         else:
             ok = unlock_sudo_mode(self.db, password_prompt_fn=self._prompt_password)
             self.status_label.set_text(
-                "sudo mode unlocked." if ok else "sudo unlock cancelled or failed."
+                "sudo mode unlocked for 5 minutes." if ok else "sudo unlock cancelled or failed."
             )
         self.reload_commands()
         self.reload_recipes()
+        self.reload_all_commands()
 
     def _on_reindex(self, _btn: Gtk.Button) -> None:
         self.reindex_btn.set_sensitive(False)
@@ -874,6 +1474,7 @@ class FullExplorerWindow(Gtk.Window):
             self.reindex_btn.set_sensitive(True)
             self.status_label.set_text(f"Indexed {count} commands.")
             self.reload_commands()
+            self.reload_all_commands()
             return False
 
         _run_index_async(self.db, include_sudo=is_sudo_active(self.db), on_done=done)
@@ -901,7 +1502,7 @@ class FullExplorerWindow(Gtk.Window):
             box.set_margin_start(6)
             box.set_margin_end(6)
 
-            pin_mark = "* " if item.get("pinned") else ""
+            pin_mark = "★ " if item.get("pinned") else ""
             lbl = Gtk.Label(label=f"{pin_mark}{item['name']}")
             lbl.set_xalign(0)
             lbl.set_hexpand(True)
@@ -909,6 +1510,7 @@ class FullExplorerWindow(Gtk.Window):
             box.pack_start(lbl, True, True, 0)
 
             scope_lbl = Gtk.Label(label=item["scope"])
+            scope_lbl.get_style_context().add_class("muted-label")
             box.pack_end(scope_lbl, False, False, 0)
 
             row.add(box)
@@ -930,16 +1532,16 @@ class FullExplorerWindow(Gtk.Window):
         try:
             badges = []
             if item.get("scope") == "sudo":
-                badges.append("<span foreground='#d97706'> [sudo]</span>")
+                badges.append("<span foreground='#fbbf24'> [sudo]</span>")
             if item.get("is_destructive"):
-                badges.append("<span foreground='#dc2626'> [DESTRUCTIVE]</span>")
+                badges.append("<span foreground='#f87171'> [caution]</span>")
             self.detail_title.set_markup(
                 f"<big><b>{GLib.markup_escape_text(item['name'])}</b></big>{''.join(badges)}"
             )
             pkg = item.get("package_name") or "unknown"
             bpath = item.get("binary_path") or "shell"
             self.meta_label.set_text(
-                f"Scope: {item['scope']}  |  Package: {pkg}  |  Path: {bpath}  |  Uses: {item.get('use_count', 0)}"
+                f"Scope: {item['scope']}  •  Package: {pkg}  •  Path: {bpath}  •  Uses: {item.get('use_count', 0)}"
             )
             self.pin_toggle.set_active(bool(item.get("pinned")))
             self.template_entry.set_text(item.get("custom_template") or "")
@@ -947,7 +1549,7 @@ class FullExplorerWindow(Gtk.Window):
 
             doc_parts = []
             if item.get("tldr_summary"):
-                doc_parts.append("=== tldr ===\n" + item["tldr_summary"])
+                doc_parts.append("=== tldr Examples ===\n" + item["tldr_summary"])
             if item.get("man_summary"):
                 doc_parts.append("=== Summary ===\n" + item["man_summary"])
             if item.get("example_structure"):
@@ -967,9 +1569,10 @@ class FullExplorerWindow(Gtk.Window):
         self.selected_command["pinned"] = 1 if pinned else 0
         row = self.cmd_listbox.get_selected_row()
         if row is not None and hasattr(row, "name_label"):
-            pin_mark = "* " if pinned else ""
+            pin_mark = "★ " if pinned else ""
             row.name_label.set_text(f"{pin_mark}{name}")  # type: ignore[attr-defined]
         self.status_label.set_text(f"{'Pinned' if pinned else 'Unpinned'} {name}.")
+        self.reload_all_commands()
 
     def _on_save_metadata(self, _btn: Gtk.Button) -> None:
         if not self.selected_command:
@@ -980,25 +1583,32 @@ class FullExplorerWindow(Gtk.Window):
         self.db.update_user_metadata(name, user_note=note, custom_template=tmpl)
         self.selected_command["user_note"] = note
         self.selected_command["custom_template"] = tmpl.strip() or None
-        self.status_label.set_text(f"Saved metadata for {name}.")
+        self.status_label.set_text(f"Saved note & template for {name}.")
 
     def _dispatch_command_text(self, text_to_use: str, is_risky: bool) -> None:
         copy_to_clipboard(text_to_use)
         if self.type_check.get_active():
-            if optional_type_into_active_terminal(text_to_use):
-                self.status_label.set_text(f"Copied & typed: {text_to_use}")
-                return
-            self.status_label.set_text(
-                f"Copied: {text_to_use} (install wtype/xdotool to auto-type)"
-            )
-            return
-        prefix = "[!] " if is_risky else ""
-        self.status_label.set_text(f"{prefix}Copied: {text_to_use}")
+            self.hide()
 
-    def _on_copy_selected(self, _btn: Gtk.Button) -> None:
-        if not self.selected_command:
+            def _do_type() -> bool:
+                typed = optional_type_into_active_terminal(text_to_use)
+                self.present()
+                self._apply_keep_above_state()
+                if typed:
+                    self.status_label.set_text(f"✓ Copied & typed: {text_to_use}")
+                else:
+                    self.status_label.set_text(
+                        f"✓ Copied: {text_to_use} (install wtype/xdotool to auto-type)"
+                    )
+                return False
+
+            GLib.timeout_add(160, _do_type)
             return
-        item = self.selected_command
+
+        prefix = "[!] " if is_risky else "✓ "
+        self.status_label.set_text(f"{prefix}Copied to clipboard: {text_to_use}")
+
+    def _use_command_item(self, item: Dict[str, Any]) -> None:
         text_to_use = (
             item.get("custom_template")
             or item.get("example_structure")
@@ -1009,8 +1619,8 @@ class FullExplorerWindow(Gtk.Window):
         if item.get("scope") == "sudo":
             warn_parts.append("Requires sudo privileges")
         if is_risky:
-            warn_parts.append("Potentially destructive command")
-        warning_text = " — ".join(warn_parts) if warn_parts else None
+            warn_parts.append("Potentially destructive command — double-check paths and flags")
+        warning_text = " • ".join(warn_parts) if warn_parts else None
 
         if PLACEHOLDER_RE.search(text_to_use):
             dlg = PlaceholderDialog(self, text_to_use, warning_text=warning_text)
@@ -1023,6 +1633,11 @@ class FullExplorerWindow(Gtk.Window):
 
         record_safe_usage(text_to_use, self.db)
         self._dispatch_command_text(text_to_use, is_risky)
+
+    def _on_copy_selected(self, _btn: Gtk.Button) -> None:
+        if not self.selected_command:
+            return
+        self._use_command_item(self.selected_command)
 
     # ---- Recipes Management ----
 
@@ -1053,13 +1668,14 @@ class FullExplorerWindow(Gtk.Window):
 
             if r["scope"] == "sudo":
                 badge = Gtk.Label()
-                badge.set_markup("<span foreground='#d97706'>[sudo]</span>")
+                badge.set_markup("<span foreground='#fbbf24'><b>[sudo]</b></span>")
                 top.pack_end(badge, False, False, 0)
 
             box.pack_start(top, False, False, 0)
             sub = Gtk.Label(label=r["template"])
             sub.set_xalign(0)
-            sub.set_ellipsize(3)
+            sub.set_ellipsize(Pango.EllipsizeMode.END)
+            sub.get_style_context().add_class("cmd-mono")
             box.pack_start(sub, False, False, 0)
             row.add(box)
             self.recipe_listbox.add(row)
@@ -1126,8 +1742,8 @@ class FullExplorerWindow(Gtk.Window):
         if scope == "sudo":
             warn_parts.append("Requires sudo privileges")
         if is_risky:
-            warn_parts.append("Potentially destructive command")
-        warning_text = " — ".join(warn_parts) if warn_parts else None
+            warn_parts.append("Potentially destructive command — double-check paths and flags")
+        warning_text = " • ".join(warn_parts) if warn_parts else None
 
         text_to_use = template
         if PLACEHOLDER_RE.search(text_to_use):
@@ -1145,38 +1761,106 @@ class FullExplorerWindow(Gtk.Window):
 
 
 class CmdDeckApplication(Gtk.Application):
-    """Main GTK Application supporting `--popup` and `--explorer` modes."""
+    """Main GTK Application supporting `--popup`, `--explorer`, `--all-commands`, and `--keep-above`."""
 
-    def __init__(self, popup_mode: bool = True) -> None:
-        super().__init__(application_id="org.cmddeck.DesktopCompanion")
-        self.popup_mode = popup_mode
+    def __init__(self, mode: str = "popup", keep_above: bool = False) -> None:
+        super().__init__(
+            application_id="org.cmddeck.DesktopCompanion",
+            flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE,
+        )
+        self.initial_mode = mode
+        self.initial_keep_above = keep_above
         self.db = CommandDB()
+        self._theme_initialized = False
+        self._index_started = False
 
-    def do_activate(self) -> None:
-        if self.popup_mode:
-            win: Gtk.Window = QuickPopupWindow(self.db, self)
+    def _ensure_theme(self) -> None:
+        if not self._theme_initialized:
+            cfg = load_config()
+            apply_theme(bool(cfg.get("dark_mode", True)))
+            self._theme_initialized = True
+
+    def open_window(self, mode: str = "popup", keep_above: bool = False) -> None:
+        self._ensure_theme()
+        windows = self.get_windows()
+
+        if mode == "popup":
+            for w in windows:
+                if isinstance(w, QuickPopupWindow):
+                    w.set_keep_above_mode(keep_above)
+                    w.refresh()
+                    w.present()
+                    return
+            win: Gtk.Window = QuickPopupWindow(self.db, self, keep_above=keep_above)
         else:
-            win = FullExplorerWindow(self.db, self)
-        win.show_all()
+            page = "all" if mode == "all" else "catalog"
+            for w in windows:
+                if isinstance(w, FullExplorerWindow):
+                    w.set_keep_above_mode(keep_above)
+                    w.switch_page(page)
+                    w.present()
+                    return
+            win = FullExplorerWindow(
+                self.db, self, initial_page=page, keep_above=keep_above
+            )
 
-        # Auto-index asynchronously on first launch or after apt DPkg::Post-Invoke stamp update
+        win.show_all()
+        win.present()
+        self._maybe_background_index(win)
+
+    def _maybe_background_index(self, win: Gtk.Window) -> None:
+        if self._index_started:
+            return
         existing = self.db.search_commands(limit=1)
         if not existing or needs_apt_sync():
+            self._index_started = True
             if hasattr(win, "status_label"):
                 win.status_label.set_text("Indexing system commands in background…")
 
             def on_done(count: int) -> bool:
-                if hasattr(win, "status_label"):
-                    win.status_label.set_text(f"Indexed {count} commands.")
-                if isinstance(win, QuickPopupWindow):
-                    win.refresh()
-                elif isinstance(win, FullExplorerWindow):
-                    win.reload_commands()
+                for w in self.get_windows():
+                    if hasattr(w, "status_label"):
+                        w.status_label.set_text(f"Indexed {count} commands.")
+                    if isinstance(w, QuickPopupWindow):
+                        w.refresh()
+                    elif isinstance(w, FullExplorerWindow):
+                        w.reload_commands()
+                        w.reload_all_commands()
                 return False
 
             _run_index_async(self.db, include_sudo=is_sudo_active(self.db), on_done=on_done)
 
+    def do_activate(self) -> None:
+        self.open_window(self.initial_mode, keep_above=self.initial_keep_above)
 
-def launch_ui(popup_mode: bool = True) -> int:
-    app = CmdDeckApplication(popup_mode=popup_mode)
-    return app.run(None)
+    def do_command_line(self, command_line: Gio.ApplicationCommandLine) -> int:
+        args = command_line.get_arguments()[1:]
+        mode = self.initial_mode
+        keep_above = self.initial_keep_above
+
+        if "--all-commands" in args:
+            mode = "all"
+        elif "--explorer" in args:
+            mode = "explorer"
+        elif "--popup" in args:
+            mode = "popup"
+
+        if "--keep-above" in args:
+            keep_above = True
+
+        self.open_window(mode, keep_above=keep_above)
+        return 0
+
+
+def launch_ui(
+    mode: str = "popup",
+    keep_above: bool = False,
+    popup_mode: Optional[bool] = None,
+) -> int:
+    if popup_mode is not None:
+        mode = "popup" if popup_mode else "explorer"
+    app = CmdDeckApplication(mode=mode, keep_above=keep_above)
+    argv = [f"--{mode if mode != 'all' else 'all-commands'}"]
+    if keep_above:
+        argv.append("--keep-above")
+    return app.run(["cmddeck", *argv])

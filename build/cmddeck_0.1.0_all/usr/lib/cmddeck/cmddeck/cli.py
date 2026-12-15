@@ -25,7 +25,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--popup", action="store_true", help="Open Quick Deck pop-up (default)")
-    group.add_argument("--explorer", action="store_true", help="Open Full Command Explorer window")
+    group.add_argument("--explorer", action="store_true", help="Open Search & Recipes Explorer window")
+    group.add_argument("--all-commands", action="store_true", help="Open All Commands directory view")
     group.add_argument("--index", action="store_true", help="Refresh system command index")
     group.add_argument("--search", metavar="QUERY", help="Search commands in terminal")
     group.add_argument("--pin", metavar="CMD", help="Pin a command to the Quick Deck")
@@ -46,6 +47,11 @@ def build_parser() -> argparse.ArgumentParser:
     group.add_argument("--resume-history", action="store_true", help="Resume usage recording")
     group.add_argument("--config", action="store_true", help="Print local config path and settings")
 
+    parser.add_argument(
+        "--keep-above",
+        action="store_true",
+        help="Keep Quick Deck window pinned above other windows",
+    )
     parser.add_argument("--sudo-scan", action="store_true", help="Include /sbin paths during --index")
     parser.add_argument(
         "--scope",
@@ -146,10 +152,17 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(f"{item['name']:20s} [{item['scope']:7s}] {first_line}")
         return 0
 
-    # Default GUI launch (--popup or --explorer)
+    # Default GUI launch (--popup, --explorer, or --all-commands)
     from .ui_app import launch_ui
 
-    return launch_ui(popup_mode=not args.explorer)
+    if args.all_commands:
+        mode = "all"
+    elif args.explorer:
+        mode = "explorer"
+    else:
+        mode = "popup"
+
+    return launch_ui(mode=mode, keep_above=args.keep_above)
 
 
 if __name__ == "__main__":
